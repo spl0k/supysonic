@@ -70,6 +70,8 @@ class ConfigTestCase(unittest.TestCase):
         self.assertEqual(conf.plugins.scrobblers, ("lastfm", "listenbrainz"))
         self.assertEqual(conf.plugins.lyrics, ("embedded", "sidecar"))
         self.assertEqual(conf.plugins.cover_art, ("folder", "embedded"))
+        self.assertEqual(conf.plugins.auth, ("local",))
+        self.assertIs(conf.auth.auto_provision, True)
         self.assertIsNone(conf.section(LastFmSection).api_key)
 
     def test_http_error_status_defaults_off(self):
@@ -180,6 +182,16 @@ class ConfigTestCase(unittest.TestCase):
         conf = Config.from_ini(path)
 
         self.assertEqual(conf.plugins.scrobblers, ("lastfm", "MyPkg.Scrobbler"))
+
+    def test_auth(self):
+        path = self.__write_config(
+            "[plugins]\nauth = MyPkg.Directory\n[auth]\nauto_provision = no\n",
+        )
+        conf = Config.from_ini(path)
+
+        # Leaving local out is how local accounts are disabled
+        self.assertEqual(conf.plugins.auth, ("MyPkg.Directory",))
+        self.assertIs(conf.auth.auto_provision, False)
 
     def test_string_keys_arent_coerced(self):
         # Regression: string values that look like numbers or booleans used to be

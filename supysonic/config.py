@@ -171,6 +171,11 @@ class PluginsSection(Section, section="plugins"):
     scrobblers = Option(("lastfm", "listenbrainz"), parse_words)
     lyrics = Option(("embedded", "sidecar"), parse_words)
     cover_art = Option(("folder", "embedded"), parse_words)
+    auth = Option(("local",), parse_words)
+
+
+class AuthSection(Section, section="auth"):
+    auto_provision = Option(True, parse_bool)
 
 
 class DaemonSection(LoggingOptions, Section, section="daemon"):
@@ -220,6 +225,7 @@ _CORE_SECTIONS = (
     WebappSection,
     ApiSection,
     PluginsSection,
+    AuthSection,
     DaemonSection,
     MimetypesSection,
     TranscodingSection,
@@ -324,6 +330,7 @@ class Config:
     webapp = property(lambda self: self.section(WebappSection))
     api = property(lambda self: self.section(ApiSection))
     plugins = property(lambda self: self.section(PluginsSection))
+    auth = property(lambda self: self.section(AuthSection))
     daemon = property(lambda self: self.section(DaemonSection))
     mimetypes = property(lambda self: self.section(MimetypesSection))
     transcoding = property(lambda self: self.section(TranscodingSection))

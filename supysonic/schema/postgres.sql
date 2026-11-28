@@ -54,13 +54,14 @@ CREATE TABLE IF NOT EXISTS "user" (
     id UUID PRIMARY KEY,
     name VARCHAR(64) NOT NULL,
     mail VARCHAR(256),
-    password VARCHAR(256) NOT NULL,
+    source VARCHAR(32) NOT NULL,
     admin BOOLEAN NOT NULL,
     jukebox BOOLEAN NOT NULL,
     last_play_id UUID REFERENCES track,
     last_play_date TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS index_user_last_play_id_fk ON "user"(last_play_id);
+CREATE UNIQUE INDEX IF NOT EXISTS index_user_name ON "user"(name);
 
 CREATE TABLE IF NOT EXISTS client_prefs (
     user_id UUID NOT NULL REFERENCES "user",
@@ -175,4 +176,9 @@ CREATE TABLE IF NOT EXISTS listenbrainz_link (
     user_id UUID PRIMARY KEY REFERENCES "user",
     token CHAR(36) NOT NULL,
     token_valid BOOLEAN NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS local_credentials (
+    user_id UUID PRIMARY KEY REFERENCES "user",
+    password VARCHAR(256) NOT NULL
 );

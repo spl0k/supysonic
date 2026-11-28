@@ -379,7 +379,7 @@ class User(Model):
     id = PrimaryKeyField()
     name = CharField(64, unique=True)
     mail = CharField(null=True)
-    password = CharField(256)
+    source = CharField(32, default="local")
 
     admin = BooleanField(default=False)
     jukebox = BooleanField(default=False)

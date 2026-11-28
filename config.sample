@@ -79,6 +79,23 @@ index_ignored_prefixes = El La Le Las Les Los The
 ;cover_art = folder embedded
 ;cover_art = folder embedded somepackage.someprovider
 
+; Space separated list of the auth providers, the sources of user credentials.
+; An existing account is only ever checked by the provider owning it; a name no
+; account exists for is submitted to the providers in order (see the [auth]
+; section). Leaving local out disables local accounts. As with scrobblers, one
+; that isn't configured is skipped with a warning, and one that isn't shipped
+; with Supysonic is listed by the path of the module providing it.
+; Shipped providers:
+;   local: passwords stored by Supysonic itself
+; Default: local
+;auth = local
+;auth = local somepackage.somedirectory
+
+[auth]
+; Allow creating an account when an auth provider accepts credentials for a user
+; we don't know yet. Default: yes
+;auto_provision = yes
+
 [daemon]
 ; Socket file the daemon will listen on for incoming management commands
 ; Default: /tmp/supysonic/supysonic.sock

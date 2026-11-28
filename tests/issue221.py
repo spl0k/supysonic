@@ -7,7 +7,9 @@
 
 import unittest
 
-from supysonic import db
+from supysonic.db.connection import init_database
+from supysonic.db.models import Album, Artist, Folder, Track, User
+from supysonic.db.serialization import SerializationContext
 
 from .testbase import get_test_db_uri, teardown_test_db
 
@@ -15,13 +17,13 @@ from .testbase import get_test_db_uri, teardown_test_db
 class Issue221TestCase(unittest.TestCase):
     def setUp(self):
         uri, self.__tmp = get_test_db_uri(memory=True)
-        db.init_database(uri)
-        root = db.Folder.create(root=True, name="Folder", path="tests")
-        artist = db.Artist.create(name="Artist")
-        album = db.Album.create(artist=artist, name="Album")
+        init_database(uri)
+        root = Folder.create(root=True, name="Folder", path="tests")
+        artist = Artist.create(name="Artist")
+        album = Album.create(artist=artist, name="Album")
 
         for i in range(3):
-            db.Track.create(
+            Track.create(
                 title=f"Track {i}",
                 album=album,
                 artist=artist,
@@ -37,14 +39,14 @@ class Issue221TestCase(unittest.TestCase):
                 genre="Genre",
             )
 
-        db.User.create(name="user", password="secret#sugar")
+        User.create(name="user")
 
     def tearDown(self):
         teardown_test_db(self.__tmp)
 
     def test_issue(self):
-        album = db.Album.get()
-        ctx = db.SerializationContext(db.User.get())
+        album = Album.get()
+        ctx = SerializationContext(User.get())
         ctx.add_albums([album])
         data = album.as_subsonic_album(ctx)
         self.assertIn("genre", data)

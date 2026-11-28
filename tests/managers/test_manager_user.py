@@ -8,10 +8,24 @@
 
 import unittest
 import uuid
+from unittest.mock import patch
 
-from supysonic import db
+from supysonic.auth import Identity, local as local_auth
+from supysonic.auth.local import LocalAuthProvider, LocalCredentials
+from supysonic.config import Config
+from supysonic.db.connection import init_database
+from supysonic.db.models import (
+    Album,
+    Artist,
+    ClientPrefs,
+    Folder,
+    Playlist,
+    Track,
+    User,
+)
 from supysonic.managers.user import UserManager
 
+from ..auth.fakes import FakeAuthProvider
 from ..testbase import get_test_db_uri, teardown_test_db
 
 
@@ -19,9 +33,9 @@ class UserManagerTestCase(unittest.TestCase):
     def setUp(self):
         # Create an empty sqlite database in memory (or the configured test DB)
         uri, self.__tmp = get_test_db_uri(memory=True)
-        db.init_database(uri)
+        init_database(uri)
 
-        self._manager = UserManager()
+        self._manager = UserManager([LocalAuthProvider(Config())])
 
     def tearDown(self):
         teardown_test_db(self.__tmp)
@@ -29,19 +43,19 @@ class UserManagerTestCase(unittest.TestCase):
     def create_data(self):
         # Create some users
         alice = self._manager.add("alice", "ALICE", admin=True)
-        self.assertIsInstance(alice, db.User)
+        self.assertIsInstance(alice, User)
         self.assertTrue(alice.admin)
 
         bob = self._manager.add("bob", "BOB")
-        self.assertIsInstance(bob, db.User)
+        self.assertIsInstance(bob, User)
         self.assertFalse(bob.admin)
 
-        self.assertIsInstance(self._manager.add("charlie", "CHARLIE"), db.User)
+        self.assertIsInstance(self._manager.add("charlie", "CHARLIE"), User)
 
-        folder = db.Folder.create(name="Root", path="tests/assets", root=True)
-        artist = db.Artist.create(name="Artist")
-        album = db.Album.create(name="Album", artist=artist)
-        track = db.Track.create(
+        folder = Folder.create(name="Root", path="tests/assets", root=True)
+        artist = Artist.create(name="Artist")
+        album = Album.create(name="Album", artist=artist)
+        track = Track.create(
             title="Track",
             disc=1,
             number=1,
@@ -55,11 +69,11 @@ class UserManagerTestCase(unittest.TestCase):
             last_modification=0,
         )
 
-        playlist = db.Playlist.create(name="Playlist", user=db.User.get(name="alice"))
+        playlist = Playlist.create(name="Playlist", user=User.get(name="alice"))
         playlist.add(track)
 
     def test_legacy_password_hash(self):
-        func = self._manager._UserManager__legacy_password_hash
+        func = local_auth._legacy_password_hash
         self.assertEqual(
             func("password", "salt"),
             "59b3e8d637cf97edbe2384cf59cb7453dfe30789#salt",
@@ -75,39 +89,57 @@ class UserManagerTestCase(unittest.TestCase):
     def test_separator_in_salt(self):
         # The salt is the unbounded remainder of the stored value, so it may
         # hold the separator itself
-        legacy_hash = self._manager._UserManager__legacy_password_hash
-        compare = self._manager._UserManager__compare_password
-
-        user = db.User(name="user", password=legacy_hash("password", "a#b#c"))
-        self.assertTrue(compare(user, "password"))
-        self.assertFalse(compare(user, "wrong"))
+        stored = local_auth._legacy_password_hash("password", "a#b#c")
+        self.assertTrue(local_auth._compare_password(stored, "password"))
+        self.assertFalse(local_auth._compare_password(stored, "wrong"))
 
     def test_auth_upgrades_legacy_hash(self):
-        legacy_hash = self._manager._UserManager__legacy_password_hash
-        stored = legacy_hash("password", "salt")
-        user = db.User.create(name="user", password=stored)
+        stored = local_auth._legacy_password_hash("password", "salt")
+        user = User.create(name="user")
+        LocalCredentials.create(user=user, password=stored)
+
+        def stored_hash():
+            return LocalCredentials[user].password
 
         # Wrong password: no auth, hash left alone
         self.assertIsNone(self._manager.try_auth("user", "wrong"))
-        self.assertEqual(db.User.get(name="user").password, stored)
+        self.assertEqual(stored_hash(), stored)
 
         # Good password: authenticated and hash upgraded
         self.assertEqual(self._manager.try_auth("user", "password"), user)
-        upgraded = db.User.get(name="user").password
+        upgraded = stored_hash()
         self.assertNotEqual(upgraded, stored)
         self.assertNotIn("#", upgraded)
 
         # The upgraded hash still authenticates, and isn't rewritten again
         self.assertEqual(self._manager.try_auth("user", "password"), user)
-        self.assertEqual(db.User.get(name="user").password, upgraded)
+        self.assertEqual(stored_hash(), upgraded)
         self.assertIsNone(self._manager.try_auth("user", "wrong"))
+
+    def test_credentials_go_with_the_account(self):
+        user = self._manager.add("user", "password")
+        self.assertTrue(
+            LocalCredentials.select().where(LocalCredentials.user == user).exists()
+        )
+
+        self._manager.delete(user.id)
+        self.assertEqual(LocalCredentials.select().count(), 0)
+
+    def test_local_disabled(self):
+        self._manager.add("alice", "ALICE")
+        manager = UserManager([])
+
+        with self.assertLogs("supysonic.managers.user", "WARNING"):
+            self.assertIsNone(manager.try_auth("alice", "ALICE"))
+        self.assertRaises(ValueError, manager.add, "bob", "BOB")
+        self.assertRaises(ValueError, manager.change_password2, "alice", "new")
 
     def test_get_user(self):
         self.create_data()
 
         # Get existing users
         for name in ["alice", "bob", "charlie"]:
-            user = db.User.get(name=name)
+            user = User.get(name=name)
             self.assertEqual(self._manager.get(user.id), user)
 
         # Get with invalid UUID
@@ -115,11 +147,11 @@ class UserManagerTestCase(unittest.TestCase):
         self.assertRaises(TypeError, self._manager.get, 0xFEE1BAD)
 
         # Non-existent user
-        self.assertRaises(db.User.DoesNotExist, self._manager.get, uuid.uuid4())
+        self.assertRaises(User.DoesNotExist, self._manager.get, uuid.uuid4())
 
     def test_add_user(self):
         self.create_data()
-        self.assertEqual(db.User.select().count(), 3)
+        self.assertEqual(User.select().count(), 3)
 
         # Create duplicate
         self.assertRaises(ValueError, self._manager.add, "alice", "Alic3", admin=True)
@@ -130,43 +162,39 @@ class UserManagerTestCase(unittest.TestCase):
         # Delete invalid UUID
         self.assertRaises(ValueError, self._manager.delete, "invalid-uuid")
         self.assertRaises(TypeError, self._manager.delete, 0xFEE1B4D)
-        self.assertEqual(db.User.select().count(), 3)
+        self.assertEqual(User.select().count(), 3)
 
         # Delete non-existent user
-        self.assertRaises(db.User.DoesNotExist, self._manager.delete, uuid.uuid4())
-        self.assertEqual(db.User.select().count(), 3)
+        self.assertRaises(User.DoesNotExist, self._manager.delete, uuid.uuid4())
+        self.assertEqual(User.select().count(), 3)
 
         # Delete existing users
         for name in ["alice", "bob", "charlie"]:
-            user = db.User.get(name=name)
-            db.ClientPrefs.create(
-                user=user, client_name="tests"
-            )  # test for FK handling
+            user = User.get(name=name)
+            ClientPrefs.create(user=user, client_name="tests")  # test for FK handling
             self._manager.delete(user.id)
-            self.assertRaises(db.User.DoesNotExist, db.User.__getitem__, user.id)
-        self.assertEqual(db.User.select().count(), 0)
+            self.assertRaises(User.DoesNotExist, User.__getitem__, user.id)
+        self.assertEqual(User.select().count(), 0)
 
     def test_delete_by_name(self):
         self.create_data()
 
         # Delete existing users
         for name in ["alice", "bob", "charlie"]:
-            user = db.User.get(name=name)
-            db.ClientPrefs.create(
-                user=user, client_name="tests"
-            )  # test for FK handling
+            user = User.get(name=name)
+            ClientPrefs.create(user=user, client_name="tests")  # test for FK handling
             self._manager.delete_by_name(name)
-            self.assertFalse(db.User.select().where(db.User.name == name).exists())
+            self.assertFalse(User.select().where(User.name == name).exists())
 
         # Delete non-existent user
-        self.assertRaises(db.User.DoesNotExist, self._manager.delete_by_name, "null")
+        self.assertRaises(User.DoesNotExist, self._manager.delete_by_name, "null")
 
     def test_try_auth(self):
         self.create_data()
 
         # Test authentication
         for name in ["alice", "bob", "charlie"]:
-            user = db.User.get(name=name)
+            user = User.get(name=name)
             authed = self._manager.try_auth(name, name.upper())
             self.assertEqual(authed, user)
 
@@ -182,7 +210,7 @@ class UserManagerTestCase(unittest.TestCase):
 
         # With existing users
         for name in ["alice", "bob", "charlie"]:
-            user = db.User.get(name=name)
+            user = User.get(name=name)
             # Good password
             self._manager.change_password(user.id, name.upper(), "newpass")
             self.assertEqual(self._manager.try_auth(name, "newpass"), user)
@@ -194,7 +222,7 @@ class UserManagerTestCase(unittest.TestCase):
             )
 
         # Ensure we still got the same number of users
-        self.assertEqual(db.User.select().count(), 3)
+        self.assertEqual(User.select().count(), 3)
 
         # With invalid UUID
         self.assertRaises(
@@ -207,7 +235,7 @@ class UserManagerTestCase(unittest.TestCase):
 
         # Non-existent user
         self.assertRaises(
-            db.User.DoesNotExist,
+            User.DoesNotExist,
             self._manager.change_password,
             uuid.uuid4(),
             "oldpass",
@@ -224,7 +252,7 @@ class UserManagerTestCase(unittest.TestCase):
         # With existing users
         for name in ["alice", "bob", "charlie"]:
             self._manager.change_password2(name, "newpass")
-            user = db.User.get(name=name)
+            user = User.get(name=name)
             self.assertEqual(self._manager.try_auth(name, "newpass"), user)
             self.assertEqual(self._manager.try_auth(name, name.upper()), None)
 
@@ -234,7 +262,129 @@ class UserManagerTestCase(unittest.TestCase):
 
         # Non-existent user
         self.assertRaises(
-            db.User.DoesNotExist, self._manager.change_password2, "null", "newpass"
+            User.DoesNotExist, self._manager.change_password2, "null", "newpass"
+        )
+
+
+class AuthRoutingTestCase(unittest.TestCase):
+    """How authentication is routed between the local and an external provider."""
+
+    def setUp(self):
+        uri, self.__tmp = get_test_db_uri(memory=True)
+        init_database(uri)
+
+        config = Config({"fake_auth": {"users": "alice:ext dave:ext:dave@example.com"}})
+        self.local = LocalAuthProvider(config)
+        self.fake = FakeAuthProvider(config)
+        self.manager = UserManager([self.local, self.fake])
+        self.manager.add("alice", "Alic3", admin=True)
+
+    def tearDown(self):
+        teardown_test_db(self.__tmp)
+
+    def test_existing_account_only_asks_its_owner(self):
+        # alice exists in both, but her account is local: the external password
+        # must not open it
+        self.assertIsNone(self.manager.try_auth("alice", "ext"))
+        self.assertEqual(self.fake.calls, [])
+        self.assertEqual(self.manager.try_auth("alice", "Alic3").name, "alice")
+        self.assertEqual(self.fake.calls, [])
+
+    def test_provisioning(self):
+        user = self.manager.try_auth("dave", "ext")
+        self.assertIsNotNone(user)
+        self.assertEqual(user.source, "fake")
+        self.assertEqual(user.mail, "dave@example.com")
+        self.assertFalse(user.admin)
+        self.assertIs(self.manager.provider_for(user), self.fake)
+
+        # No local credentials were created for it
+        self.assertFalse(
+            LocalCredentials.select().where(LocalCredentials.user == user).exists()
+        )
+
+        # Logs in again with the same account, through the same provider only
+        self.assertEqual(self.manager.try_auth("dave", "ext"), user)
+        self.assertEqual(User.select().where(User.name == "dave").count(), 1)
+        self.assertIsNone(self.manager.try_auth("dave", "wrong"))
+
+    def test_provisioning_disabled(self):
+        manager = UserManager([self.local, self.fake], auto_provision=False)
+        self.assertIsNone(manager.try_auth("dave", "ext"))
+        self.assertEqual(self.fake.calls, [])
+        self.assertFalse(User.select().where(User.name == "dave").exists())
+
+    def test_unknown_everywhere(self):
+        self.assertIsNone(self.manager.try_auth("nobody", "ext"))
+        self.assertFalse(User.select().where(User.name == "nobody").exists())
+
+    def test_mail_updated_on_login(self):
+        user = self.manager.try_auth("dave", "ext")
+        user.mail = "old@example.com"
+        user.save()
+
+        self.manager.try_auth("dave", "ext")
+        self.assertEqual(User[user.id].mail, "dave@example.com")
+
+    def test_mail_kept_when_not_provided(self):
+        User.create(name="erin", mail="erin@example.com", source="fake")
+        self.fake.users["erin"] = ("ext", None)
+
+        self.assertIsNotNone(self.manager.try_auth("erin", "ext"))
+        self.assertEqual(User.get(name="erin").mail, "erin@example.com")
+
+    def test_owner_not_loaded(self):
+        self.manager.try_auth("dave", "ext")
+        manager = UserManager([self.local])
+
+        with self.assertLogs("supysonic.managers.user", "WARNING"):
+            self.assertIsNone(manager.try_auth("dave", "ext"))
+
+    def test_name_mismatch_refused(self):
+        with (
+            patch.object(self.fake, "authenticate", return_value=Identity("Dave")),
+            self.assertLogs("supysonic.managers.user", "WARNING"),
+        ):
+            self.assertIsNone(self.manager.try_auth("dave", "ext"))
+        self.assertEqual(User.select().count(), 1)
+
+    def test_provisioning_race(self):
+        # The account got created by a concurrent request between the lookup and
+        # the creation
+        real_get_or_none = User.get_or_none
+        calls = []
+
+        def get_or_none(*args, **kwargs):
+            if not calls:
+                calls.append(True)
+                User.create(name="dave", source="fake")
+                return None
+            return real_get_or_none(*args, **kwargs)
+
+        with patch.object(User, "get_or_none", side_effect=get_or_none):
+            user = self.manager.try_auth("dave", "ext")
+        self.assertEqual(user.name, "dave")
+        self.assertEqual(User.select().where(User.name == "dave").count(), 1)
+
+    def test_provisioning_race_other_owner(self):
+        real_get_or_none = User.get_or_none
+        calls = []
+
+        def get_or_none(*args, **kwargs):
+            if not calls:
+                calls.append(True)
+                User.create(name="dave", source="local")
+                return None
+            return real_get_or_none(*args, **kwargs)
+
+        with patch.object(User, "get_or_none", side_effect=get_or_none):
+            self.assertIsNone(self.manager.try_auth("dave", "ext"))
+
+    def test_password_change_refused_for_external_account(self):
+        user = self.manager.try_auth("dave", "ext")
+        self.assertRaises(ValueError, self.manager.change_password2, user, "new")
+        self.assertRaises(
+            ValueError, self.manager.change_password, user.id, "ext", "new"
         )
 
 

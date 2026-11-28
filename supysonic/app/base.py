@@ -6,6 +6,7 @@
 # Distributed under terms of the GNU AGPLv3 license.
 
 
+from ..auth import load_auth_providers
 from ..daemon.client import DaemonClient
 from ..db.connection import init_database, release_database
 from ..managers.folder import FolderManager
@@ -21,7 +22,13 @@ class SupysonicBaseAppLayer:
 
         self._daemon = DaemonClient(config.daemon.socket, get_secret_key("daemon_key"))
 
-        self._users = UserManager()
+        self._auth_providers = load_auth_providers(config)
+        for provider in self._auth_providers:
+            provider.create_tables()
+
+        self._users = UserManager(
+            self._auth_providers, auto_provision=config.auth.auto_provision
+        )
         self._folders = FolderManager(self._daemon)
 
     config = property(lambda self: self._config)

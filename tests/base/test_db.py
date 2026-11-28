@@ -191,7 +191,7 @@ class DbTestCase(unittest.TestCase):
         return ctx
 
     def create_user(self, name="Test User"):
-        return User.create(name=name, password="secret#ABC+")
+        return User.create(name=name)
 
     def create_playlist(self):
         playlist = Playlist.create(user=self.create_user(), name="Playlist!")
@@ -258,18 +258,14 @@ class DbTestCase(unittest.TestCase):
         folder = Folder.create(root=True, name="Root folder", path="tests")
 
         fetched = Folder.get(id=folder.id)
-        self.assertEqual(
-            bytes(fetched._path_hash), sha1(b"tests").digest()
-        )
+        self.assertEqual(bytes(fetched._path_hash), sha1(b"tests").digest())
 
         # The hash is derived when the path is written, not when it's assigned
         fetched.path = "tests/assets"
         fetched.save()
 
         fetched = Folder.get(id=folder.id)
-        self.assertEqual(
-            bytes(fetched._path_hash), sha1(b"tests/assets").digest()
-        )
+        self.assertEqual(bytes(fetched._path_hash), sha1(b"tests/assets").digest())
 
         # ... so path lookups, which go through the hash, stay consistent
         self.assertEqual(Folder.get(path="tests/assets").id, folder.id)

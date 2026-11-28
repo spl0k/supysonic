@@ -12,7 +12,8 @@ import tempfile
 import unittest
 
 from supysonic.daemon.client import DaemonClient
-from supysonic.db import (
+from supysonic.db.connection import init_database
+from supysonic.db.models import (
     Album,
     Artist,
     Folder,
@@ -26,7 +27,6 @@ from supysonic.db import (
     StarredTrack,
     Track,
     User,
-    init_database,
 )
 from supysonic.managers.folder import FolderManager
 
@@ -83,7 +83,7 @@ class FolderManagerTestCase(unittest.TestCase):
 
     def create_annotations(self):
         track = Track.select().first()
-        user = User.create(name="user", password="secret#ABC+", last_play=track)
+        user = User.create(name="user", last_play=track)
         folder = Folder.get(name="media")
 
         RatingFolder.create(user=user, rated=folder, rating=3)

@@ -16,7 +16,22 @@ from unittest.mock import Mock, patch
 
 import mediafile
 
-from supysonic import db
+from supysonic.db.connection import init_database
+from supysonic.db.models import (
+    Album,
+    Artist,
+    Folder,
+    Playlist,
+    PlaylistTrack,
+    RatingFolder,
+    RatingTrack,
+    StarredAlbum,
+    StarredArtist,
+    StarredFolder,
+    StarredTrack,
+    Track,
+    User,
+)
 from supysonic.managers.folder import FolderManager
 from supysonic.scanner import Scanner
 
@@ -46,7 +61,7 @@ def _fake_tag(**overrides):
 class ScannerTestCase(unittest.TestCase):
     def setUp(self):
         uri, self.__tmp = get_test_db_uri(memory=True)
-        db.init_database(uri)
+        init_database(uri)
 
         self._manager = FolderManager()
 
@@ -61,7 +76,7 @@ class ScannerTestCase(unittest.TestCase):
 
     @contextmanager
     def __temporary_track_copy(self):
-        track = db.Track.select().first()
+        track = Track.select().first()
         with tempfile.NamedTemporaryFile(
             dir=os.path.dirname(track.path), delete=False
         ) as tf:
@@ -78,24 +93,22 @@ class ScannerTestCase(unittest.TestCase):
         self.scanner.run()
 
     def test_scan(self):
-        self.assertEqual(db.Track.select().count(), 1)
+        self.assertEqual(Track.select().count(), 1)
 
         self.assertRaises(TypeError, self.scanner.queue_folder, None)
-        self.assertRaises(
-            TypeError, self.scanner.queue_folder, db.Folder[self.folderid]
-        )
+        self.assertRaises(TypeError, self.scanner.queue_folder, Folder[self.folderid])
 
     def test_rescan(self):
         self.__scan()
-        self.assertEqual(db.Track.select().count(), 1)
+        self.assertEqual(Track.select().count(), 1)
 
     def test_force_rescan(self):
         self.__scan(True)
-        self.assertEqual(db.Track.select().count(), 1)
+        self.assertEqual(Track.select().count(), 1)
 
     def test_scan_file(self):
         self.scanner.scan_file("/some/inexistent/path")
-        self.assertEqual(db.Track.select().count(), 1)
+        self.assertEqual(Track.select().count(), 1)
 
     def test_scan_file_in_folder_sharing_a_prefix(self):
         # A root folder whose path is a string prefix of another's mustn't
@@ -111,20 +124,20 @@ class ScannerTestCase(unittest.TestCase):
         long_root = self._manager.add("long", long)
 
         path = os.path.join(long, "silence.mp3")
-        shutil.copyfile(db.Track.select().first().path, path)
+        shutil.copyfile(Track.select().first().path, path)
 
         Scanner().scan_file(path)
 
-        track = db.Track.get(path=path)
+        track = Track.get(path=path)
         self.assertEqual(track.root_folder.id, long_root.id)
         self.assertEqual(track.folder.id, long_root.id)
 
     def test_scanned_metadata(self):
-        self.assertEqual(db.Track.select().count(), 1)
+        self.assertEqual(Track.select().count(), 1)
 
-        track = db.Track.select().first()
-        artist = db.Artist.select().where(db.Artist.id == track.artist).first()
-        album = db.Album.select().where(db.Album.id == track.album).first()
+        track = Track.select().first()
+        artist = Artist.select().where(Artist.id == track.artist).first()
+        album = Album.select().where(Album.id == track.album).first()
 
         self.assertEqual(track.bitrate, 128)
         self.assertEqual(track.disc, 1)
@@ -139,40 +152,40 @@ class ScannerTestCase(unittest.TestCase):
     def test_rescan_backfills_size(self):
         # Tracks coming from an older schema have size 0; an unforced rescan
         # doesn't touch them otherwise, so it has to fix the size up.
-        track = db.Track.select().first()
-        db.Track.update(size=0).where(db.Track.id == track.id).execute()
+        track = Track.select().first()
+        Track.update(size=0).where(Track.id == track.id).execute()
 
         self.__scan()
 
-        track = db.Track.select().first()
+        track = Track.select().first()
         self.assertEqual(track.size, os.path.getsize(track.path))
 
     def test_remove_file(self):
-        track = db.Track.select().first()
+        track = Track.select().first()
         self.assertRaises(TypeError, self.scanner.remove_file, None)
         self.assertRaises(TypeError, self.scanner.remove_file, track)
 
         self.scanner.remove_file("/some/inexistent/path")
-        self.assertEqual(db.Track.select().count(), 1)
+        self.assertEqual(Track.select().count(), 1)
 
         self.scanner.remove_file(track.path)
         self.scanner.prune()
-        self.assertEqual(db.Track.select().count(), 0)
-        self.assertEqual(db.Album.select().count(), 0)
-        self.assertEqual(db.Artist.select().count(), 0)
+        self.assertEqual(Track.select().count(), 0)
+        self.assertEqual(Album.select().count(), 0)
+        self.assertEqual(Artist.select().count(), 0)
 
     def test_move_file(self):
-        track = db.Track.select().first()
+        track = Track.select().first()
         self.assertRaises(TypeError, self.scanner.move_file, None, "string")
         self.assertRaises(TypeError, self.scanner.move_file, track, "string")
         self.assertRaises(TypeError, self.scanner.move_file, "string", None)
         self.assertRaises(TypeError, self.scanner.move_file, "string", track)
 
         self.scanner.move_file("/some/inexistent/path", track.path)
-        self.assertEqual(db.Track.select().count(), 1)
+        self.assertEqual(Track.select().count(), 1)
 
         self.scanner.move_file(track.path, track.path)
-        self.assertEqual(db.Track.select().count(), 1)
+        self.assertEqual(Track.select().count(), 1)
 
         self.assertRaises(
             Exception, self.scanner.move_file, track.path, "/some/inexistent/path"
@@ -180,22 +193,22 @@ class ScannerTestCase(unittest.TestCase):
 
         with self.__temporary_track_copy() as tf:
             self.__scan()
-            self.assertEqual(db.Track.select().count(), 2)
+            self.assertEqual(Track.select().count(), 2)
             self.scanner.move_file(tf, track.path)
-            self.assertEqual(db.Track.select().count(), 1)
+            self.assertEqual(Track.select().count(), 1)
 
-        track = db.Track.select().first()
+        track = Track.select().first()
         new_path = track.path.replace("silence", "silence_moved")
         self.scanner.move_file(track.path, new_path)
 
-        track = db.Track.select().first()
-        self.assertEqual(db.Track.select().count(), 1)
+        track = Track.select().first()
+        self.assertEqual(Track.select().count(), 1)
         self.assertEqual(track.path, new_path)
 
     def test_rescan_corrupt_file(self):
         with self.__temporary_track_copy() as tf:
             self.__scan()
-            self.assertEqual(db.Track.select().count(), 2)
+            self.assertEqual(Track.select().count(), 2)
 
             with open(tf, "wb") as f:
                 f.seek(0, 0)
@@ -203,20 +216,20 @@ class ScannerTestCase(unittest.TestCase):
                 f.truncate()
 
             self.__scan(True)
-            self.assertEqual(db.Track.select().count(), 1)
+            self.assertEqual(Track.select().count(), 1)
 
     def test_rescan_removed_file(self):
         with self.__temporary_track_copy():
             self.__scan()
-            self.assertEqual(db.Track.select().count(), 2)
+            self.assertEqual(Track.select().count(), 2)
 
         self.__scan()
-        self.assertEqual(db.Track.select().count(), 1)
+        self.assertEqual(Track.select().count(), 1)
 
     def test_scan_tag_change(self):
         with self.__temporary_track_copy() as tf:
             self.__scan()
-            copy = db.Track.get(path=tf)
+            copy = Track.get(path=tf)
             self.assertEqual(copy.artist.name, "Some artist")
             self.assertEqual(copy.album.name, "Awesome album")
 
@@ -226,11 +239,11 @@ class ScannerTestCase(unittest.TestCase):
             tags.save()
 
             self.__scan(True)
-            copy = db.Track.get(path=tf)
+            copy = Track.get(path=tf)
             self.assertEqual(copy.artist.name, "Renamed artist")
             self.assertEqual(copy.album.name, "Crappy album")
-            self.assertIsNotNone(db.Artist.get(name="Some artist"))
-            self.assertIsNotNone(db.Album.get(name="Awesome album"))
+            self.assertIsNotNone(Artist.get(name="Some artist"))
+            self.assertIsNotNone(Album.get(name="Awesome album"))
 
     def test_stats(self):
         stats = self.scanner.stats()
@@ -246,8 +259,8 @@ class ScannerTestCase(unittest.TestCase):
 
     def test_scan_unknown_folder(self):
         # A queued name with no matching root folder is silently skipped.
-        tracks = db.Track.select().count()
-        folders = db.Folder.select().count()
+        tracks = Track.select().count()
+        folders = Folder.select().count()
 
         scanner = Scanner()
         scanner.queue_folder("does not exist")
@@ -260,8 +273,8 @@ class ScannerTestCase(unittest.TestCase):
         self.assertEqual(stats.deleted.tracks, 0)
         self.assertEqual(stats.errors, [])
         # Nothing was touched, in particular the known folders weren't pruned
-        self.assertEqual(db.Track.select().count(), tracks)
-        self.assertEqual(db.Folder.select().count(), folders)
+        self.assertEqual(Track.select().count(), tracks)
+        self.assertEqual(Folder.select().count(), folders)
 
     def test_scan_on_done_callback(self):
         callback = Mock()
@@ -274,13 +287,13 @@ class ScannerTestCase(unittest.TestCase):
         scanner = Scanner(force=True, extensions=["mp3"])
         scanner.queue_folder("folder")
         scanner.run()
-        self.assertEqual(db.Track.select().count(), 1)
+        self.assertEqual(Track.select().count(), 1)
 
         scanner = Scanner(force=True, extensions=["flac"])
         scanner.queue_folder("folder")
         scanner.run()
         # The lone mp3 no longer matches and gets pruned
-        self.assertEqual(db.Track.select().count(), 0)
+        self.assertEqual(Track.select().count(), 0)
 
     def test_dotfiles_skipped(self):
         with tempfile.TemporaryDirectory() as d:
@@ -295,13 +308,13 @@ class ScannerTestCase(unittest.TestCase):
             scanner.queue_folder("dotroot")
             scanner.run()
 
-            paths = [t.path for t in db.Track.select()]
+            paths = [t.path for t in Track.select()]
             self.assertTrue(any(p.endswith("real.mp3") for p in paths))
             self.assertFalse(any(".hidden.mp3" in p for p in paths))
 
     def test_find_cover_nonexistent_dir(self):
         # A missing directory returns early, leaving every folder's cover alone
-        before = db.Folder.get(id=self.folderid).cover_art
+        before = Folder.get(id=self.folderid).cover_art
 
         self.assertIsNone(
             self.scanner.find_cover(
@@ -309,18 +322,18 @@ class ScannerTestCase(unittest.TestCase):
             )
         )
 
-        self.assertEqual(db.Folder.get(id=self.folderid).cover_art, before)
+        self.assertEqual(Folder.get(id=self.folderid).cover_art, before)
         self.assertEqual(self.scanner.stats().errors, [])
 
     def test_add_cover_replaces_by_score(self):
         # With a track present and a weaker existing cover, a better-named cover
         # wins the score comparison.
-        folder = db.Folder.get(id=self.folderid)
+        folder = Folder.get(id=self.folderid)
         folder.cover_art = "back.jpg"  # score -10
         folder.save()
 
         self.scanner.add_cover(os.path.join(folder.path, "cover.jpg"))  # score 5
-        self.assertEqual(db.Folder.get(id=self.folderid).cover_art, "cover.jpg")
+        self.assertEqual(Folder.get(id=self.folderid).cover_art, "cover.jpg")
 
     def test_scan_file_bad_encoding(self):
         # A path that can't be UTF-8 encoded is recorded as an error.
@@ -336,7 +349,7 @@ class ScannerTestCase(unittest.TestCase):
     def test_scan_file_field_validation_error(self):
         # A field-validation ValueError while persisting a track is recorded as
         # an error instead of aborting the scan (both create and update paths).
-        folder_dir = os.path.dirname(db.Track.select().first().path)
+        folder_dir = os.path.dirname(Track.select().first().path)
         with tempfile.NamedTemporaryFile(
             dir=folder_dir, suffix=".mp3", delete=False
         ) as tf:
@@ -353,7 +366,7 @@ class ScannerTestCase(unittest.TestCase):
             self.assertIn(newpath, scanner.stats().errors)
 
         # Update path (existing track re-scanned, save fails validation)
-        existing = db.Track.select().first().path
+        existing = Track.select().first().path
         with (
             patch("supysonic.scanner.mediafile.MediaFile", return_value=_fake_tag()),
             patch("supysonic.scanner.Track.save", side_effect=ValueError),
@@ -367,7 +380,7 @@ class ScannerDeletionsTestCase(unittest.TestCase):
     def setUp(self):
         self.__dir = tempfile.mkdtemp()
         uri, self.__tmp = get_test_db_uri(memory=True)
-        db.init_database(uri)
+        init_database(uri)
 
         FolderManager().add("folder", self.__dir)
 
@@ -384,18 +397,18 @@ class ScannerDeletionsTestCase(unittest.TestCase):
         self._scan()
 
         # Create annotation data
-        track = db.Track.get()
-        firstdir = db.Folder.get(path=self._firstsubdir)
-        user = db.User.create(name="user", password="password#salt", last_play=track)
-        db.StarredFolder.create(user=user, starred=track.folder_id)
-        db.StarredFolder.create(user=user, starred=firstdir)
-        db.StarredArtist.create(user=user, starred=track.artist_id)
-        db.StarredAlbum.create(user=user, starred=track.album_id)
-        db.StarredTrack.create(user=user, starred=track)
-        db.RatingFolder.create(user=user, rated=track.folder_id, rating=2)
-        db.RatingFolder.create(user=user, rated=firstdir, rating=2)
-        db.RatingTrack.create(user=user, rated=track, rating=2)
-        db.Playlist.create(user=user, name="Playlist").add(track)
+        track = Track.get()
+        firstdir = Folder.get(path=self._firstsubdir)
+        user = User.create(name="user", last_play=track)
+        StarredFolder.create(user=user, starred=track.folder_id)
+        StarredFolder.create(user=user, starred=firstdir)
+        StarredArtist.create(user=user, starred=track.artist_id)
+        StarredAlbum.create(user=user, starred=track.album_id)
+        StarredTrack.create(user=user, starred=track)
+        RatingFolder.create(user=user, rated=track.folder_id, rating=2)
+        RatingFolder.create(user=user, rated=firstdir, rating=2)
+        RatingTrack.create(user=user, rated=track, rating=2)
+        Playlist.create(user=user, name="Playlist").add(track)
 
     def tearDown(self):
         teardown_test_db(self.__tmp)
@@ -412,13 +425,13 @@ class ScannerDeletionsTestCase(unittest.TestCase):
         self.assertEqual(stats.deleted.artists, 1)
         self.assertEqual(stats.deleted.albums, 1)
         self.assertEqual(stats.deleted.tracks, 1)
-        self.assertEqual(db.Track.select().count(), 0)
-        self.assertEqual(db.Album.select().count(), 0)
-        self.assertEqual(db.Artist.select().count(), 0)
-        self.assertEqual(db.User.select().count(), 1)
-        self.assertEqual(db.Folder.select().count(), 1)
-        self.assertEqual(db.PlaylistTrack.select().count(), 0)
-        self.assertEqual(db.Playlist.select().count(), 1)
+        self.assertEqual(Track.select().count(), 0)
+        self.assertEqual(Album.select().count(), 0)
+        self.assertEqual(Artist.select().count(), 0)
+        self.assertEqual(User.select().count(), 1)
+        self.assertEqual(Folder.select().count(), 1)
+        self.assertEqual(PlaylistTrack.select().count(), 0)
+        self.assertEqual(Playlist.select().count(), 1)
 
     def test_parent_folder(self):
         shutil.rmtree(self._firstsubdir)

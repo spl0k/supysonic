@@ -14,8 +14,9 @@ from contextlib import contextmanager
 
 from click.testing import CliRunner
 
+from supysonic.auth.local import LocalAuthProvider
 from supysonic.cli import cli
-from supysonic.config import BaseSection
+from supysonic.config import BaseSection, Config
 from supysonic.db.connection import init_database, release_database
 from supysonic.db.models import Folder, Track, User
 from supysonic.managers.user import UserManager
@@ -200,12 +201,19 @@ class CLITestCase(unittest.TestCase):
         rv = self.__invoke("user changepass alice -p newpass")
         self.assertIn("Successfully changed 'alice' password", rv.output)
         with self.__rebind():
-            manager = UserManager()
+            manager = UserManager([LocalAuthProvider(Config())])
             self.assertIsNotNone(manager.try_auth("alice", "newpass"))
             self.assertIsNone(manager.try_auth("alice", "Alic3"))
 
         rv = self.__invoke("user changepass bob -p B0b", True)
         self.assertIn("User 'bob' does not exist.", rv.output)
+
+    def test_user_changepass_external_account(self):
+        with self.__rebind():
+            User.create(name="dave", source="ldap")
+
+        rv = self.__invoke("user changepass dave -p newpass", True)
+        self.assertIn("managed by 'ldap'", rv.output)
 
     def test_user_rename(self):
         self.__invoke("user add -p Alic3 alice")

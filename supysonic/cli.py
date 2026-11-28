@@ -352,6 +352,8 @@ def user_changepass(ctx, name, password):
         click.echo(f"Successfully changed '{name}' password")
     except User.DoesNotExist as e:
         raise ClickException(f"User '{name}' does not exist.") from e
+    except ValueError as e:
+        raise ClickException(str(e)) from e
 
 
 @user.command("rename")

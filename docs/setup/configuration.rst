@@ -220,8 +220,8 @@ Sample configuration::
 ``[plugins]`` section
 ---------------------
 
-Which plugins are loaded: the scrobblers, lyrics providers and cover art
-providers, whether shipped with Supysonic or not.
+Which plugins are loaded: the scrobblers, lyrics providers, cover art providers
+and auth providers, whether shipped with Supysonic or not.
 
 ``scrobblers``
    Space-separated list of scrobblers to load, that is, the services playback is
@@ -301,6 +301,33 @@ providers, whether shipped with Supysonic or not.
 
    Defaults to ``folder embedded``.
 
+``auth``
+   Space-separated list of auth providers, that is, the sources of user
+   credentials. Every user has an account in Supysonic's database, which
+   remembers the provider owning it; that provider alone is asked to check the
+   account's credentials. A name no account exists for is submitted to each
+   provider in the order they're listed, and gets an account owned by the first
+   one accepting its credentials, if :ref:`conf-auth` ``auto_provision``
+   allows it.
+
+   The provider shipped with Supysonic is:
+
+   ``local``
+      Passwords hashed and stored in Supysonic's own database, set from the web
+      interface, the API or the command-line interface. Needs no configuration.
+
+   Leaving ``local`` out disables local accounts: they can't log in anymore,
+   and none can be created.
+
+   As with scrobblers, a listed provider whose own section doesn't give it what
+   it needs isn't loaded, and a warning says so in the logs. A provider that
+   isn't shipped with Supysonic is listed by the path of the Python module
+   providing it, which has to hold a ``PROVIDER`` attribute naming its
+   ``supysonic.auth.AuthProvider`` subclass. Writing one is covered by
+   :doc:`../extending/auth`.
+
+   Defaults to ``local``.
+
 Sample configuration::
 
    [plugins]
@@ -315,6 +342,34 @@ Sample configuration::
    ; preferred over a fallback one, otherwise they're asked in order.
    ; Default: folder embedded
    ;cover_art = folder embedded
+
+   ; Space separated list of the auth providers. Leaving local out disables
+   ; local accounts. Default: local
+   ;auth = local
+
+.. _conf-auth:
+
+``[auth]`` section
+------------------
+
+How users are authenticated, whatever the provider.
+
+``auto_provision``
+   Whether a name no account exists for gets one when an auth provider accepts
+   its credentials. The account is owned by that provider, starts with no
+   particular role, and its email address is kept in step with the one the
+   provider gives, if any.
+
+   When disabled, only names that already have an account can log in.
+
+   Defaults to ``yes``. It has no effect unless a provider other than ``local``
+   is listed: ``local`` only knows the accounts it owns.
+
+Sample configuration::
+
+   [auth]
+   ; Create the accounts of users an auth provider accepts. Default: yes
+   ;auto_provision = yes
 
 .. _conf-daemon:
 

@@ -18,3 +18,4 @@ parts of Supysonic they all rely on.
    scrobblers
    lyrics
    covers
+   auth
