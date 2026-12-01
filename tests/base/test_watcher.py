@@ -393,6 +393,15 @@ class WatcherUnitTestCase(unittest.TestCase):
         # No whitelist means no filtering at all
         self.assertIsNone(SupysonicWatcherEventHandler(()).patterns)
 
+    def test_event_handler_with_extensions_matches_subfolders(self):
+        # Albums usually live in subfolders: a "*.mp3" pattern alone only
+        # matches top-level files with watchdog 7
+        handler = SupysonicWatcherEventHandler(("mp3",))
+        handler.queue = Mock()
+        path = os.path.join(tempfile.gettempdir(), "artist", "album", "track.mp3")
+        handler.dispatch(FileCreatedEvent(path))
+        handler.queue.put.assert_called_once_with(path, OP_SCAN | FLAG_CREATE)
+
     def test_put_after_stop_raises(self):
         queue = ScannerProcessingQueue(60)
         queue.stop()
