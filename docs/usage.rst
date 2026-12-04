@@ -103,44 +103,18 @@ list *could* be a bit out of date and there's also some players that don't
 appear here. Also disregard the trial notice there, Supysonic doesn't include
 such nonsense.
 
-Here are some hand-picked clients:
-
-* in your browser:
-
-  * SubPlayer__ (source__, especially designed to work with Supysonic)
-  * Jamstash__ (source__, whose maintainer contributed to Supysonic)
-
-* on Android:
-
-  * Ultrasonic__ (source__, whose maintainer contributed to Supysonic)
-  * DSub__ (source__)
-
-* on iOS device:
-
-  * you'll have to find one yourself 😉
-
-* for the desktop (none of them were tested)
-
-  * Clementine__
-  * MusicBee__ with a plugin__
+Another, more up to date, list can be found on the `OpenSubsonic website`__.
+OpenSubsonic is an initiative extending the Subsonic API with new features.
+Supysonic doesn't support these extensions (yet), so clients relying on
+OpenSubsonic-specific features might not work fully.
 
 .. note::
 
    The Subsonic API provides several authentication methods. One of them, known
    as *token authentication* was added with API version 1.13.0. As Supysonic
-   currently targets API version 1.9.0, the token based method isn't supported.
+   currently targets API version 1.12.0, the token based method isn't supported.
    So if your client offers you the option, you'll have to disable the token
    based authentication for it to work.
 
 __ http://www.subsonic.org/pages/apps.jsp
-__ https://subplayer.netlify.app/
-__ https://github.com/peguerosdc/subplayer
-__ https://jamstash.com/
-__ https://github.com/tsquillario/Jamstash
-__ https://play.google.com/store/apps/details?id=org.moire.ultrasonic
-__ https://github.com/ultrasonic/ultrasonic/
-__ https://play.google.com/store/apps/details?id=github.daneren2005.dsub
-__ https://github.com/daneren2005/Subsonic
-__ https://www.clementine-player.org
-__ https://getmusicbee.com
-__ https://getmusicbee.com/addons/plugins/41/subsonic-client/
+__ https://opensubsonic.github.io/docs/#clients
