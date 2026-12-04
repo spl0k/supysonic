@@ -44,6 +44,8 @@ class SupysonicWatcherEventHandler(PatternMatchingEventHandler):
         patterns = None
         if extensions:
             patterns = ["*." + e for e in extensions] + ["*" + e for e in EXTENSIONS]
+            # watchdog 7 matches "*.mp3" only at the top of the watched folder
+            patterns += ["**/" + p for p in patterns]
         super().__init__(patterns=patterns, ignore_directories=True)
 
     def dispatch(self, event):
