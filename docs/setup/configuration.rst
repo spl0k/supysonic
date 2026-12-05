@@ -209,7 +209,7 @@ Sample configuration::
    [api]
    ; Send the matching HTTP error status on failed API requests instead of always
    ; answering 200. Some clients don't like it. Default: off
-   ;use_http_error_status = off
+   use_http_error_status = off
 
    ; Space separated list of prefixes that should be ignored on index endpoints
    ; Default: El La Le Las Les Los The
@@ -305,16 +305,16 @@ Sample configuration::
 
    [plugins]
    ; Space separated list of the scrobblers to load. Default: LastFM and ListenBrainz
-   ;scrobblers = lastfm listenbrainz
+   scrobblers = lastfm listenbrainz
 
    ; Space separated list of the lyrics providers to ask, in order.
    ; Default: embedded sidecar
-   ;lyrics = embedded sidecar
+   lyrics = embedded sidecar
 
    ; Space separated list of the cover art providers. An entity's own image is
    ; preferred over a fallback one, otherwise they're asked in order.
    ; Default: folder embedded
-   ;cover_art = folder embedded
+   cover_art = folder embedded
 
 .. _conf-daemon:
 
@@ -424,7 +424,7 @@ Sample configuration::
    [lastfm]
    ; root URL of the Last.FM API.
    ; Default: https://ws.audioscrobbler.com/2.0/
-   ;api_url = https://ws.audioscrobbler.com/2.0/
+   api_url = https://ws.audioscrobbler.com/2.0/
 
    ; API and secret key to enable scrobbling. http://www.last.fm/api/accounts
    ; Defaults: none
@@ -459,7 +459,7 @@ Sample configuration::
    [listenbrainz]
    ; root URL of the ListenBrainz API.
    ; Defaults: https://api.listenbrainz.org
-   ;api_url = https://api.listenbrainz.org
+   api_url = https://api.listenbrainz.org
 
 .. _conf-transcoding:
 
