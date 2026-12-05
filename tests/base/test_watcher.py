@@ -11,11 +11,13 @@ import shutil
 import tempfile
 import time
 import unittest
+from functools import partial
 from hashlib import sha1
 from unittest.mock import Mock, patch
 
 import mediafile
 from watchdog.events import FileCreatedEvent
+from watchdog.observers import Observer
 
 from supysonic.covers._files import EXTENSIONS
 from supysonic.db.connection import init_database
@@ -47,6 +49,14 @@ def WatcherTestConfig(db_uri):
 
 class WatcherTestBase(unittest.TestCase):
     def setUp(self):
+        # Since watchdog 7 the Windows observer holds events back for its whole
+        # timeout (1s by default) to batch them, and drops the batch in flight
+        # when stopped. A short timeout keeps the tests fast, and must stay well
+        # under the delay test_add_nowait_stop leaves before stopping.
+        patcher = patch("supysonic.watcher.Observer", partial(Observer, timeout=0.01))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
         dburi, self.__db = get_test_db_uri()
         init_database(dburi)
 
