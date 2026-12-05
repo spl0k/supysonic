@@ -80,9 +80,12 @@ query out of them, such as an LDAP filter, has to escape them. The password may
 be empty, which some services take as an anonymous login rather than a failure:
 refuse it rather than let it through.
 
-Subsonic clients send the password along with every single request, so a
-provider should answer quickly, and not hold any state between calls that a
-concurrent call could trip on.
+Subsonic clients send the password along with every single request. The
+outcome of a check is remembered for a while, as set by the ``cache_ttl`` and
+``negative_cache_ttl`` options of the :ref:`conf-auth`, so a provider isn't
+asked each time; it still shouldn't assume it's asked only once per session, nor
+that it's asked at every request. It should answer quickly, and not hold any
+state between calls that a concurrent call could trip on.
 
 Errors
 ------

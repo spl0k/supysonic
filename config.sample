@@ -96,6 +96,18 @@ index_ignored_prefixes = El La Le Las Les Los The
 ; we don't know yet. Default: yes
 ;auto_provision = yes
 
+; Seconds a successful login is remembered, during which the same credentials
+; are accepted without asking the auth provider again. It's also how long a
+; password changed or an account disabled in an external directory may still be
+; accepted. With several worker processes, an old local password may likewise
+; remain valid in the other workers after it's changed. 0 disables it.
+; Default: 300
+cache_ttl = 300
+
+; Seconds a failed login is remembered, during which the same credentials are
+; refused without asking the auth provider again. 0 disables it. Default: 30
+negative_cache_ttl = 30
+
 [daemon]
 ; Socket file the daemon will listen on for incoming management commands
 ; Default: /tmp/supysonic/supysonic.sock

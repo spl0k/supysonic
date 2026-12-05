@@ -27,7 +27,10 @@ class SupysonicBaseAppLayer:
             provider.create_tables()
 
         self._users = UserManager(
-            self._auth_providers, auto_provision=config.auth.auto_provision
+            self._auth_providers,
+            auto_provision=config.auth.auto_provision,
+            cache_ttl=config.auth.cache_ttl,
+            negative_cache_ttl=config.auth.negative_cache_ttl,
         )
         self._folders = FolderManager(self._daemon)
 

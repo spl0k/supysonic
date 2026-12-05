@@ -388,5 +388,91 @@ class AuthRoutingTestCase(unittest.TestCase):
         )
 
 
+class AuthCacheTestCase(unittest.TestCase):
+    """How remembered outcomes spare the providers, and when they're dropped."""
+
+    def setUp(self):
+        uri, self.__tmp = get_test_db_uri(memory=True)
+        init_database(uri)
+
+        config = Config({"fake_auth": {"users": "dave:ext"}})
+        self.local = LocalAuthProvider(config)
+        self.fake = FakeAuthProvider(config)
+        self.manager = UserManager(
+            [self.local, self.fake], cache_ttl=300, negative_cache_ttl=30
+        )
+        self.alice = self.manager.add("alice", "Alic3", admin=True)
+
+    def tearDown(self):
+        teardown_test_db(self.__tmp)
+
+    def test_success_spares_the_provider(self):
+        user = self.manager.try_auth("dave", "ext")
+        self.assertEqual(self.fake.calls, ["dave"])
+        self.assertEqual(self.manager.try_auth("dave", "ext"), user)
+        self.assertEqual(self.fake.calls, ["dave"])
+
+    def test_failure_spares_the_provider(self):
+        self.assertIsNone(self.manager.try_auth("dave", "wrong"))
+        self.assertIsNone(self.manager.try_auth("dave", "wrong"))
+        self.assertEqual(self.fake.calls, ["dave"])
+
+        # Another password is checked
+        self.assertIsNotNone(self.manager.try_auth("dave", "ext"))
+        self.assertEqual(self.fake.calls, ["dave", "dave"])
+
+    def test_success_returns_fresh_account(self):
+        self.manager.try_auth("alice", "Alic3")
+        User.update(admin=False).where(User.id == self.alice.id).execute()
+        self.assertFalse(self.manager.try_auth("alice", "Alic3").admin)
+
+    def test_disabled_by_default(self):
+        manager = UserManager([self.local, self.fake])
+        manager.try_auth("dave", "ext")
+        manager.try_auth("dave", "ext")
+        self.assertEqual(self.fake.calls, ["dave", "dave"])
+
+    def test_change_password(self):
+        self.assertIsNotNone(self.manager.try_auth("alice", "Alic3"))
+        self.assertIsNone(self.manager.try_auth("alice", "new"))
+        self.manager.change_password(self.alice.id, "Alic3", "new")
+        self.assertIsNone(self.manager.try_auth("alice", "Alic3"))
+        self.assertIsNotNone(self.manager.try_auth("alice", "new"))
+
+    def test_change_password2(self):
+        self.assertIsNotNone(self.manager.try_auth("alice", "Alic3"))
+        self.assertIsNone(self.manager.try_auth("alice", "new"))
+        self.manager.change_password2("alice", "new")
+        self.assertIsNone(self.manager.try_auth("alice", "Alic3"))
+        self.assertIsNotNone(self.manager.try_auth("alice", "new"))
+
+    def test_delete(self):
+        self.manager.try_auth("alice", "Alic3")
+        self.manager.delete(self.alice.id)
+        self.assertIsNone(self.manager.try_auth("alice", "Alic3"))
+
+    def test_delete_by_name(self):
+        self.manager.try_auth("alice", "Alic3")
+        self.manager.delete_by_name("alice")
+        self.assertIsNone(self.manager.try_auth("alice", "Alic3"))
+
+    def test_deleted_elsewhere(self):
+        # By another process, which can't invalidate this one's cache
+        self.manager.try_auth("alice", "Alic3")
+        self.alice.delete_instance(recursive=True)
+        self.assertIsNone(self.manager.try_auth("alice", "Alic3"))
+
+    def test_renamed_elsewhere(self):
+        self.manager.try_auth("alice", "Alic3")
+        User.update(name="alicia").where(User.id == self.alice.id).execute()
+        self.assertIsNone(self.manager.try_auth("alice", "Alic3"))
+        self.assertEqual(self.manager.try_auth("alicia", "Alic3"), self.alice)
+
+    def test_add_forgets_earlier_failures(self):
+        self.assertIsNone(self.manager.try_auth("bob", "B0b"))
+        self.manager.add("bob", "B0b")
+        self.assertIsNotNone(self.manager.try_auth("bob", "B0b"))
+
+
 if __name__ == "__main__":
     unittest.main()

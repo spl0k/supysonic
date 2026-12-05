@@ -11,6 +11,7 @@ import uuid
 
 from peewee import IntegrityError
 
+from ..auth.cache import AuthCache
 from ..auth.local import LocalAuthProvider, dummy_password_check
 from ..db.models import User
 from ..db.proxy import db
@@ -26,11 +27,18 @@ class UserManager:
         is one of them, or local accounts are disabled.
     :param auto_provision: whether a name no account exists for gets one when a
         provider vouches for it.
+    :param cache_ttl: seconds a successful authentication is remembered, sparing
+        the provider the next ones. 0 disables it.
+    :param negative_cache_ttl: seconds a failed authentication is remembered.
+        0 disables it.
     """
 
-    def __init__(self, providers, *, auto_provision=True):
+    def __init__(
+        self, providers, *, auto_provision=True, cache_ttl=0, negative_cache_ttl=0
+    ):
         self.__providers = {p.name: p for p in providers}
         self.__auto_provision = auto_provision
+        self.__cache = AuthCache(cache_ttl, negative_cache_ttl)
 
     def provider_for(self, user):
         """The loaded provider owning ``user``'s account, or ``None``."""
@@ -56,15 +64,19 @@ class UserManager:
         with db.atomic():
             user = User.create(name=name, source=local.name, **kwargs)
             local.store_password(user, password)
+
+        self.__cache.invalidate(name)
         return user
 
     def delete(self, uid):
         user = self.get(uid)
         user.delete_instance(recursive=True)
+        self.__cache.invalidate(user.name)
 
     def delete_by_name(self, name):
         user = User.get(name=name)
         user.delete_instance(recursive=True)
+        self.__cache.invalidate(name)
 
     def try_auth(self, name, password):
         """Authenticate ``name`` with ``password``.
@@ -75,10 +87,35 @@ class UserManager:
         account owned by the first one vouching for it, if auto-provisioning is
         enabled.
 
+        Outcomes are remembered for a while, as configured: the same credentials
+        are then answered without asking the provider again. A remembered
+        success still requires the account to exist under that name.
+
         :returns: the authenticated :class:`~supysonic.db.models.User`, or
             ``None``.
         """
 
+        if self.__cache.failure(name, password):
+            return None
+
+        user_id = self.__cache.success(name, password)
+        if user_id is not None:
+            user = User.get_or_none(id=user_id)
+            if user is not None and user.name == name:
+                return user
+
+            # Deleted or renamed since
+            self.__cache.forget(name, password)
+
+        user = self.__authenticate(name, password)
+        if user is not None:
+            self.__cache.add_success(name, password, user.id)
+        else:
+            self.__cache.add_failure(name, password)
+
+        return user
+
+    def __authenticate(self, name, password):
         user = User.get_or_none(name=name)
         if user is not None:
             return self.__auth_existing(user, name, password)
@@ -155,6 +192,7 @@ class UserManager:
             raise ValueError("Wrong password")
 
         local.store_password(user, new_pass)
+        self.__cache.invalidate(user.name)
 
     def change_password2(self, name_or_user, new_pass):
         if isinstance(name_or_user, User):
@@ -165,6 +203,7 @@ class UserManager:
             raise TypeError("Requires a User instance or a user name (string)")
 
         self.__local_provider_of(user).store_password(user, new_pass)
+        self.__cache.invalidate(user.name)
 
     def __local_provider(self):
         provider = self.__providers.get(LocalAuthProvider.name)

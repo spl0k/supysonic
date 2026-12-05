@@ -365,11 +365,41 @@ How users are authenticated, whatever the provider.
    Defaults to ``yes``. It has no effect unless a provider other than ``local``
    is listed: ``local`` only knows the accounts it owns.
 
+``cache_ttl``
+   Number of seconds a successful login is remembered. Subsonic clients send
+   the credentials along with every request; while they're remembered, they're
+   accepted without asking the auth provider again, which matters for one
+   checking them against a remote directory. The account itself is still read
+   each time: one deleted or renamed in the meantime isn't let in, and role
+   changes apply at once.
+
+   This is also how long a password changed, or an account disabled, in an
+   external directory may still be accepted. Changing a password through
+   Supysonic takes effect at once, but only in the process that changed it:
+   with several worker processes, the old password may remain valid in the
+   other ones for that long.
+
+   Defaults to ``300`` (5 minutes). ``0`` disables it.
+
+``negative_cache_ttl``
+   Number of seconds a failed login is remembered, during which the same name
+   and password are refused without asking the auth provider again. This spares
+   a directory the requests of a client configured with a wrong password, which
+   keeps sending it. Another password is checked as usual, but a password just
+   set in an external directory, or a user just added to it, may be refused
+   for that long.
+
+   Defaults to ``30``. ``0`` disables it.
+
 Sample configuration::
 
    [auth]
    ; Create the accounts of users an auth provider accepts. Default: yes
    ;auto_provision = yes
+
+   ; Seconds successful and failed logins are remembered. Defaults: 300, 30
+   cache_ttl = 300
+   negative_cache_ttl = 30
 
 .. _conf-daemon:
 
