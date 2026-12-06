@@ -86,6 +86,11 @@ class Forbidden(SubsonicAPIException):
     api_code = 50
     message = "User is not authorized for the given operation."
 
+    def __init__(self, message=None, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if message is not None:
+            self.message = message
+
 
 class TrialExpired(SubsonicAPIException):
     code = 402

@@ -315,5 +315,82 @@ class UserTestCase(FrontendTestBase):
         self.assertIn("Wrong username or password", rv.data)
 
 
+class ExternalUserTestCase(FrontendTestBase):
+    """Changes to accounts owned by providers that don't allow them all."""
+
+    __sections__ = {
+        "plugins": {"auth": "local tests.auth.fakes tests.auth.writable"},
+        "fake_auth": {"users": "dave:ext erin:Er1n"},
+    }
+
+    def setUp(self):
+        super().setUp()
+        users = self._app_layer.users
+        self.dave = users.add("dave", source="fake")
+        self.erin = users.add("erin", "Er1n", source="fake_rw")
+        self._login("alice", "Alic3")
+
+    def test_rename_refused(self):
+        rv = self.client.post(
+            f"/user/{self.dave.id}/changeusername",
+            data={"user": "david", "admin": 1},
+            follow_redirects=True,
+        )
+        self.assertIn("can&#39;t rename users", rv.data)
+        dave = User[self.dave.id]
+        self.assertEqual(dave.name, "dave")
+        self.assertFalse(dave.admin)
+
+    def test_role_change_without_rename(self):
+        # Only renames are refused
+        rv = self.client.post(
+            f"/user/{self.dave.id}/changeusername",
+            data={"user": "dave", "admin": 1},
+            follow_redirects=True,
+        )
+        self.assertIn("updated", rv.data)
+        self.assertTrue(User[self.dave.id].admin)
+
+    def test_rename_followed(self):
+        self.client.post(f"/user/{self.erin.id}/changeusername", data={"user": "erina"})
+        self.assertEqual(User[self.erin.id].name, "erina")
+        self._logout()
+        rv = self._login("erina", "Er1n")
+        self.assertIn("Logged in", rv.data)
+
+    def test_change_mail_refused(self):
+        rv = self.client.post(
+            f"/user/{self.dave.id}/changemail",
+            data={"mail": "dave@example.com"},
+            follow_redirects=True,
+        )
+        self.assertIn("can&#39;t change email addresses", rv.data)
+        self.assertIsNone(User[self.dave.id].mail)
+
+    def test_change_mail_through_provider(self):
+        self.client.post(
+            f"/user/{self.erin.id}/changemail", data={"mail": "erin@example.com"}
+        )
+        self.assertEqual(User[self.erin.id].mail, "erin@example.com")
+
+    def test_change_password_refused(self):
+        rv = self.client.post(
+            f"/user/{self.dave.id}/changepass",
+            data={"new": "new", "confirm": "new"},
+            follow_redirects=True,
+        )
+        self.assertIn("can&#39;t change passwords", rv.data)
+
+    def test_change_own_password_refused(self):
+        self._logout()
+        self._login("dave", "ext")
+        rv = self.client.post(
+            "/user/me/changepass",
+            data={"current": "ext", "new": "new", "confirm": "new"},
+            follow_redirects=True,
+        )
+        self.assertIn("can&#39;t change passwords", rv.data)
+
+
 if __name__ == "__main__":
     unittest.main()

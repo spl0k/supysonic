@@ -102,9 +102,7 @@ class LocalAuthProvider(AuthProvider):
 
         return Identity(credentials.user.name)
 
-    def store_password(self, user, password):
-        """Set the password of ``user``, creating its credentials if needed."""
-
+    def set_password(self, user, password):
         hashed = generate_password_hash(password)
         updated = (
             LocalCredentials.update(password=hashed)
@@ -113,6 +111,12 @@ class LocalAuthProvider(AuthProvider):
         )
         if not updated:
             LocalCredentials.create(user=user, password=hashed)
+
+    def create_user(self, user, password):
+        LocalCredentials.create(user=user, password=generate_password_hash(password))
+
+    def rename_user(self, user, new_name):
+        pass  # Credentials are attached to the account, not to its name
 
 
 PROVIDER = LocalAuthProvider

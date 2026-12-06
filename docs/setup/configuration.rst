@@ -391,6 +391,18 @@ How users are authenticated, whatever the provider.
 
    Defaults to ``30``. ``0`` disables it.
 
+``api_create_source``
+   Name of the auth provider owning the accounts Subsonic clients create, with
+   the ``createUser`` API call. The protocol always sends a password along, so
+   the provider has to be able to create the matching credentials: ``local``,
+   or a directory Supysonic can write to. Requests are refused if it can't, or
+   isn't loaded. Accounts owned by another provider are created from the web
+   interface or the command-line interface.
+
+   Leave it empty to disable creating users through the API.
+
+   Defaults to ``local``.
+
 Sample configuration::
 
    [auth]
@@ -400,6 +412,10 @@ Sample configuration::
    ; Seconds successful and failed logins are remembered. Defaults: 300, 30
    cache_ttl = 300
    negative_cache_ttl = 30
+
+   ; Provider owning the accounts created through the API, empty to disable
+   ; creating users through the API. Default: local
+   api_create_source = local
 
 .. _conf-daemon:
 

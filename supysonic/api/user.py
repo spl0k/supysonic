@@ -41,13 +41,24 @@ def get_roles_dict():
 @api_routing("/createUser")
 @admin_only
 def user_add():
+    source = app_layer.config.auth.api_create_source
+    if not source:
+        raise Forbidden("User creation through the API is disabled")
+
     username = request.values["username"]
     password = request.values["password"]
     email = get_mail("email")
     roles = get_roles_dict()
 
     password = decode_password(password)
-    app_layer.users.add(username, password, mail=email, **roles)
+
+    app_layer.users.add(
+        username,
+        password,
+        source=source,
+        mail=email,
+        **roles,
+    )
 
     return request.formatter.empty
 
@@ -80,20 +91,26 @@ def user_changepass():
 def user_edit():
     username = request.values["username"]
     user = User.get(name=username)
+    users = app_layer.users
 
-    if "password" in request.values:
-        password = decode_password(request.values["password"])
-        app_layer.users.change_password2(user, password)
-
+    # Parse and check everything before changing anything
+    if "password" in request.values and not users.can_change_password(user):
+        raise Forbidden(f"The password of '{username}' can't be changed")
+    if "email" in request.values and not users.can_change_mail(user):
+        raise Forbidden(f"The email address of '{username}' can't be changed")
+    password = request.values.get("password")
+    if password is not None:
+        password = decode_password(password)
+    mail = get_mail("email") if "email" in request.values else None
     admin = get_bool("adminRole")
     jukebox = get_bool("jukeboxRole")
 
+    if password is not None:
+        users.change_password2(user, password)
     if "email" in request.values:
-        user.mail = get_mail("email")
-
+        users.set_mail(user, mail)
     if admin is not None:
         user.admin = admin
-
     if jukebox is not None:
         user.jukebox = jukebox
 

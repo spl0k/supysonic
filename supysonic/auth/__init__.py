@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 from ..db.proxy import db
 from ..extensions import load_extensions
-from .exceptions import AuthProviderImportError
+from .exceptions import AuthProviderCapabilityError, AuthProviderImportError
 
 logger = logging.getLogger(__name__)
 
@@ -31,15 +31,10 @@ class Identity:
 class AuthProvider(ABC):
     """A source of user credentials.
 
-    Every user has a local account, which playlists, stars and preferences are
-    attached to. A provider only tells whether some credentials are valid, and
-    for whom. The account remembers which provider owns it, and only that one is
-    ever asked to authenticate it. Names nobody owns yet are submitted to each
-    provider in turn, and the first one vouching for the name gets an account
-    created for it, if the configuration allows it.
-
     Subclasses are self-contained: they own their configuration section and the
-    models holding whatever they need to persist.
+    models holding whatever they need to persist. The methods changing accounts
+    are optional: their base implementations raise
+    :class:`~.exceptions.AuthProviderCapabilityError`.
     """
 
     name = None
@@ -63,7 +58,7 @@ class AuthProvider(ABC):
         """Build the provider off the whole ``config``.
 
         Subclasses read their own section out of it, with
-        ``config.section(TheirSection)``.
+        ``config.section(TheirSection)``: see :doc:`configuration`.
 
         :param config: whole :class:`~supysonic.config.Config` instance.
         """
@@ -89,6 +84,105 @@ class AuthProvider(ABC):
         :param password: Password, as typed by the user. May be empty.
         :returns: an :class:`Identity` whose name is ``name``, or ``None``.
         """
+
+    managed_fields = ()
+    """Account fields the provider is the reference for, such as ``("mail",)``.
+
+    Changes to them go through the matching method, :meth:`set_mail`.
+    """
+
+    def set_password(self, user, password):
+        """Set the password of ``user``, an account owned by this provider.
+
+        When users change their own password, :meth:`authenticate` has checked
+        the current one first.
+
+        :param user: the :class:`~supysonic.db.models.User` account.
+        :param password: the new password, never empty.
+        :raises ~.exceptions.AuthProviderError: if the change couldn't be made.
+        """
+
+        raise AuthProviderCapabilityError(
+            f"Auth provider {self.name!r} can't change passwords"
+        )
+
+    def create_user(self, user, password):
+        """Create the credentials of ``user``, an account just created.
+
+        Called within the transaction creating the account, which is rolled
+        back if this raises.
+
+        :param user: the :class:`~supysonic.db.models.User` account, already
+            saved, owned by this provider.
+        :param password: the password, never empty.
+        :raises ~.exceptions.AuthProviderError: if the credentials couldn't be
+            created.
+        """
+
+        raise AuthProviderCapabilityError(
+            f"Auth provider {self.name!r} can't create users"
+        )
+
+    def set_mail(self, user, mail):
+        """Set the email address of ``user``, an account owned by this provider.
+
+        Only called if ``"mail"`` is one of the :attr:`managed_fields`: the
+        local account is updated afterwards.
+
+        :param user: the :class:`~supysonic.db.models.User` account.
+        :param mail: the new address, or ``None`` to clear it.
+        :raises ~.exceptions.AuthProviderError: if the change couldn't be made.
+        """
+
+        raise AuthProviderCapabilityError(
+            f"Auth provider {self.name!r} can't change email addresses"
+        )
+
+    def rename_user(self, user, new_name):
+        """Follow the rename of ``user`` to ``new_name``.
+
+        Overriding it, even doing nothing, is what allows renames.
+
+        Called within the transaction renaming the account, which is rolled back
+        if this raises, while ``user.name`` is still the old name. A change the
+        provider made on its side isn't undone if the account then fails to be
+        saved.
+
+        :param user: the :class:`~supysonic.db.models.User` account.
+        :param new_name: the name it's about to be given.
+        :raises ~.exceptions.AuthProviderError: if the rename can't be followed.
+        """
+
+        raise AuthProviderCapabilityError(
+            f"Auth provider {self.name!r} can't rename users"
+        )
+
+    def __overrides(self, method):
+        return getattr(type(self), method) is not getattr(AuthProvider, method)
+
+    @property
+    def can_set_password(self):
+        """Whether :meth:`set_password` is supported."""
+
+        return self.__overrides("set_password")
+
+    @property
+    def can_create_user(self):
+        """Whether :meth:`create_user` is supported."""
+
+        return self.__overrides("create_user")
+
+    @property
+    def can_set_mail(self):
+        """Whether :meth:`set_mail` is supported."""
+
+        return self.__overrides("set_mail")
+
+    @property
+    def can_rename_user(self):
+        """Whether :meth:`rename_user` is supported."""
+
+        return self.__overrides("rename_user")
 
     def create_tables(self):
         """Create the tables backing :attr:`models` if they're missing."""

@@ -12,6 +12,7 @@ import uuid
 from peewee import IntegrityError
 
 from ..auth.cache import AuthCache
+from ..auth.exceptions import AuthProviderCapabilityError
 from ..auth.local import LocalAuthProvider, dummy_password_check
 from ..db.models import User
 from ..db.proxy import db
@@ -45,6 +46,38 @@ class UserManager:
 
         return self.__providers.get(user.source)
 
+    @property
+    def sources(self):
+        """Names of the loaded providers, in configuration order."""
+
+        return tuple(self.__providers)
+
+    def can_change_password(self, user):
+        """Whether the password of ``user`` can be changed through Supysonic."""
+
+        provider = self.provider_for(user)
+        return provider is not None and provider.can_set_password
+
+    def can_rename(self, user):
+        """Whether ``user`` can be renamed."""
+
+        provider = self.provider_for(user)
+        return provider is not None and provider.can_rename_user
+
+    def can_change_mail(self, user):
+        """Whether the email address of ``user`` can be changed.
+
+        It can unless the provider owning the account manages it and can't
+        change it. An account whose provider isn't loaded holds its own.
+        """
+
+        provider = self.provider_for(user)
+        return (
+            provider is None
+            or "mail" not in provider.managed_fields
+            or provider.can_set_mail
+        )
+
     def get(self, uid):
         if isinstance(uid, uuid.UUID):
             pass
@@ -55,15 +88,33 @@ class UserManager:
 
         return User[uid]
 
-    def add(self, name, password, **kwargs):
-        local = self.__local_provider()
+    def add(self, name, password=None, *, source=LocalAuthProvider.name, **kwargs):
+        """Create an account owned by the provider called ``source``.
+
+        With a password, the provider creates the matching credentials, which
+        it has to support. Without one, the account is merely registered ahead
+        of its first login, for credentials that already exist on the
+        provider's side; this is pointless for local accounts, so refused.
+
+        :raises ValueError: if the name is taken, or a local account is
+            created without a password.
+        :raises ~supysonic.auth.exceptions.AuthProviderError: if the provider
+            isn't loaded, can't create users, or failed to.
+        """
+
+        provider = self.__providers.get(source)
+        if provider is None:
+            raise AuthProviderCapabilityError(f"Auth provider '{source}' isn't loaded")
+        if not password and source == LocalAuthProvider.name:
+            raise ValueError("A password is required")
 
         if User.select().where(User.name == name).exists():
             raise ValueError(f"User '{name}' exists")
 
         with db.atomic():
-            user = User.create(name=name, source=local.name, **kwargs)
-            local.store_password(user, password)
+            user = User.create(name=name, source=source, **kwargs)
+            if password:
+                provider.create_user(user, password)
 
         self.__cache.invalidate(name)
         return user
@@ -186,15 +237,35 @@ class UserManager:
         return user
 
     def change_password(self, uid, old_pass, new_pass):
+        """Change the password of the user ``uid``, who knows the current one.
+
+        :raises ValueError: if ``old_pass`` is wrong.
+        :raises ~supysonic.auth.exceptions.AuthProviderError: if the provider
+            owning the account isn't loaded, can't change passwords, or failed
+            to.
+        """
+
         user = self.get(uid)
-        local = self.__local_provider_of(user)
-        if local.authenticate(user.name, old_pass) is None:
+        provider = self.__owner(user)
+        if not provider.can_set_password:
+            # Checked first, to spare the provider a pointless authentication
+            raise AuthProviderCapabilityError(
+                f"Auth provider '{provider.name}' can't change passwords"
+            )
+        if provider.authenticate(user.name, old_pass) is None:
             raise ValueError("Wrong password")
 
-        local.store_password(user, new_pass)
+        provider.set_password(user, new_pass)
         self.__cache.invalidate(user.name)
 
     def change_password2(self, name_or_user, new_pass):
+        """Set the password of a user, without knowing the current one.
+
+        :raises ~supysonic.auth.exceptions.AuthProviderError: if the provider
+            owning the account isn't loaded, can't change passwords, or failed
+            to.
+        """
+
         if isinstance(name_or_user, User):
             user = name_or_user
         elif isinstance(name_or_user, str):
@@ -202,18 +273,61 @@ class UserManager:
         else:
             raise TypeError("Requires a User instance or a user name (string)")
 
-        self.__local_provider_of(user).store_password(user, new_pass)
+        self.__owner(user).set_password(user, new_pass)
         self.__cache.invalidate(user.name)
 
-    def __local_provider(self):
-        provider = self.__providers.get(LocalAuthProvider.name)
-        if provider is None:
-            raise ValueError("Local accounts are disabled")
-        return provider
+    def rename(self, user, new_name):
+        """Rename ``user`` to ``new_name``.
 
-    def __local_provider_of(self, user):
-        if user.source != LocalAuthProvider.name:
-            raise ValueError(
-                f"The password of '{user.name}' is managed by '{user.source}'"
+        :raises ValueError: if the name is empty or taken.
+        :raises ~supysonic.auth.exceptions.AuthProviderError: if the provider
+            owning the account isn't loaded, can't follow renames, or failed to.
+        """
+
+        if not new_name:
+            raise ValueError("The username is required")
+        if new_name == user.name:
+            return
+
+        provider = self.__owner(user)
+        if User.select().where(User.name == new_name, User.id != user.id).exists():
+            raise ValueError("This name is already taken")
+
+        old_name = user.name
+        with db.atomic():
+            provider.rename_user(user, new_name)
+            user.name = new_name
+            try:
+                user.save()
+            except Exception:
+                user.name = old_name
+                raise
+
+        self.__cache.invalidate(old_name)
+        self.__cache.invalidate(new_name)
+
+    def set_mail(self, user, mail):
+        """Set the email address of ``user``.
+
+        If the provider owning the account manages it, the change goes through
+        that provider first.
+
+        :raises ~supysonic.auth.exceptions.AuthProviderError: if the provider
+            manages it and can't change it, or failed to.
+        """
+
+        provider = self.provider_for(user)
+        if provider is not None and "mail" in provider.managed_fields:
+            provider.set_mail(user, mail)
+
+        user.mail = mail
+        user.save()
+
+    def __owner(self, user):
+        provider = self.provider_for(user)
+        if provider is None:
+            raise AuthProviderCapabilityError(
+                f"The account of '{user.name}' belongs to auth provider "
+                f"'{user.source}', which isn't loaded"
             )
-        return self.__local_provider()
+        return provider

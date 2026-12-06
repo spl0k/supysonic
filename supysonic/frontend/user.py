@@ -17,6 +17,7 @@ from flask import (
 )
 
 from ..app.flask import app_layer
+from ..auth.exceptions import AuthProviderError
 from ..db.models import ClientPrefs, User
 from ..parsers import parse_format, parse_int, parse_mail
 from ._blueprint import frontend
@@ -103,26 +104,21 @@ def change_username_form(uid, user):
 @uuid_user
 def change_username_post(uid, user):
     username = request.form.get("user")
-    if username in ("", None):
-        flash("The username is required", "danger")
-        return render_template("change_username.html", user=user)
-    if user.name != username:
-        try:
-            User.get(name=username)
-            flash("This name is already taken", "danger")
-            return render_template("change_username.html", user=user)
-        except User.DoesNotExist:
-            pass
-
     admin = parse_checkbox(request.form, "admin")
 
-    if user.name != username or user.admin != admin:
-        user.name = username
-        user.admin = admin
-        user.save()
-        flash(f"User '{username}' updated.", "success")
-    else:
+    if user.name == username and user.admin == admin:
         flash(f"No changes for '{username}'.")
+        return redirect(url_for("frontend.user_profile", uid=uid))
+
+    try:
+        app_layer.users.rename(user, username)
+    except (ValueError, AuthProviderError) as e:
+        flash(str(e), "danger")
+        return render_template("change_username.html", user=user)
+
+    user.admin = admin
+    user.save()
+    flash(f"User '{username}' updated.", "success")
 
     return redirect(url_for("frontend.user_profile", uid=uid))
 
@@ -137,12 +133,17 @@ def change_mail_form(uid, user):
 @me_or_uuid
 def change_mail_post(uid, user):
     try:
-        user.mail = parse_mail(request.form.get("mail"))
+        mail = parse_mail(request.form.get("mail"))
     except ValueError as e:
         flash(f"Invalid email address: {e}", "danger")
         return change_mail_form(uid, user)
 
-    user.save()
+    try:
+        app_layer.users.set_mail(user, mail)
+    except AuthProviderError as e:
+        flash(str(e), "danger")
+        return change_mail_form(uid, user)
+
     return redirect(url_for("frontend.user_profile", uid=uid))
 
 
@@ -180,7 +181,7 @@ def change_password_post(uid, user):
 
             flash("Password changed", "success")
             return redirect(url_for("frontend.user_profile", uid=uid))
-        except ValueError as e:
+        except (ValueError, AuthProviderError) as e:
             flash(str(e), "danger")
 
     return change_password_form(uid, user)
@@ -222,7 +223,7 @@ def add_user_post():
             app_layer.users.add(name, passwd, mail=mail, **args)
             flash(f"User '{name}' successfully added", "success")
             return redirect(url_for("frontend.user_index"))
-        except ValueError as e:
+        except (ValueError, AuthProviderError) as e:
             flash(str(e), "danger")
 
     return add_user_form()

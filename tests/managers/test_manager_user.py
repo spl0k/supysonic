@@ -11,6 +11,7 @@ import uuid
 from unittest.mock import patch
 
 from supysonic.auth import Identity, local as local_auth
+from supysonic.auth.exceptions import AuthProviderCapabilityError, AuthProviderError
 from supysonic.auth.local import LocalAuthProvider, LocalCredentials
 from supysonic.config import Config
 from supysonic.db.connection import init_database
@@ -25,7 +26,7 @@ from supysonic.db.models import (
 )
 from supysonic.managers.user import UserManager
 
-from ..auth.fakes import FakeAuthProvider
+from ..auth.fakes import FakeAuthProvider, WritableFakeAuthProvider
 from ..testbase import get_test_db_uri, teardown_test_db
 
 
@@ -131,8 +132,10 @@ class UserManagerTestCase(unittest.TestCase):
 
         with self.assertLogs("supysonic.managers.user", "WARNING"):
             self.assertIsNone(manager.try_auth("alice", "ALICE"))
-        self.assertRaises(ValueError, manager.add, "bob", "BOB")
-        self.assertRaises(ValueError, manager.change_password2, "alice", "new")
+        self.assertRaises(AuthProviderCapabilityError, manager.add, "bob", "BOB")
+        self.assertRaises(
+            AuthProviderCapabilityError, manager.change_password2, "alice", "new"
+        )
 
     def test_get_user(self):
         self.create_data()
@@ -382,10 +385,19 @@ class AuthRoutingTestCase(unittest.TestCase):
 
     def test_password_change_refused_for_external_account(self):
         user = self.manager.try_auth("dave", "ext")
-        self.assertRaises(ValueError, self.manager.change_password2, user, "new")
+        self.fake.calls.clear()
         self.assertRaises(
-            ValueError, self.manager.change_password, user.id, "ext", "new"
+            AuthProviderCapabilityError, self.manager.change_password2, user, "new"
         )
+        self.assertRaises(
+            AuthProviderCapabilityError,
+            self.manager.change_password,
+            user.id,
+            "ext",
+            "new",
+        )
+        # Refused without asking the provider to check the current password
+        self.assertEqual(self.fake.calls, [])
 
 
 class AuthCacheTestCase(unittest.TestCase):
@@ -472,6 +484,211 @@ class AuthCacheTestCase(unittest.TestCase):
         self.assertIsNone(self.manager.try_auth("bob", "B0b"))
         self.manager.add("bob", "B0b")
         self.assertIsNotNone(self.manager.try_auth("bob", "B0b"))
+
+
+class CapabilitiesTestCase(unittest.TestCase):
+    """Changes to accounts, as allowed by the providers owning them."""
+
+    def setUp(self):
+        uri, self.__tmp = get_test_db_uri(memory=True)
+        init_database(uri)
+
+        config = Config({"fake_auth": {"users": "dave:ext:dave@example.com"}})
+        self.local = LocalAuthProvider(config)
+        self.fake = FakeAuthProvider(config)
+        self.writable = WritableFakeAuthProvider(config)
+        self.manager = UserManager(
+            [self.local, self.fake, self.writable],
+            cache_ttl=300,
+            negative_cache_ttl=30,
+        )
+        self.alice = self.manager.add("alice", "Alic3")
+        self.dave = self.manager.add("dave", source="fake")
+        self.erin = self.manager.add("erin", "Er1n", source="fake_rw")
+        self.orphan = User.create(name="olga", source="gone")
+
+    def tearDown(self):
+        teardown_test_db(self.__tmp)
+
+    def reload(self, user):
+        return User[user.id]
+
+    def test_detection(self):
+        self.assertTrue(self.local.can_set_password)
+        self.assertTrue(self.local.can_create_user)
+        self.assertTrue(self.local.can_rename_user)
+        self.assertFalse(self.fake.can_set_password)
+        self.assertFalse(self.fake.can_create_user)
+        self.assertFalse(self.fake.can_rename_user)
+        self.assertTrue(self.writable.can_set_password)
+        self.assertFalse(self.local.can_set_mail)
+        self.assertFalse(self.fake.can_set_mail)
+        self.assertTrue(self.writable.can_set_mail)
+
+    def test_helpers(self):
+        m = self.manager
+        self.assertEqual(m.sources, ("local", "fake", "fake_rw"))
+
+        self.assertTrue(m.can_change_password(self.alice))
+        self.assertFalse(m.can_change_password(self.dave))
+        self.assertTrue(m.can_change_password(self.erin))
+        self.assertFalse(m.can_change_password(self.orphan))
+
+        self.assertTrue(m.can_rename(self.alice))
+        self.assertFalse(m.can_rename(self.dave))
+        self.assertTrue(m.can_rename(self.erin))
+        self.assertFalse(m.can_rename(self.orphan))
+
+        self.assertTrue(m.can_change_mail(self.alice))  # Not managed
+        self.assertFalse(m.can_change_mail(self.dave))  # Managed, can't change
+        self.assertTrue(m.can_change_mail(self.erin))  # Managed, can change
+        self.assertTrue(m.can_change_mail(self.orphan))  # Holds its own
+
+    def test_add_unloaded_source(self):
+        self.assertRaises(
+            AuthProviderCapabilityError, self.manager.add, "bob", "B0b", source="gone"
+        )
+        self.assertFalse(User.select().where(User.name == "bob").exists())
+
+    def test_add_local_requires_password(self):
+        self.assertRaises(ValueError, self.manager.add, "bob")
+        self.assertRaises(ValueError, self.manager.add, "bob", "")
+        self.assertFalse(User.select().where(User.name == "bob").exists())
+
+    def test_add_without_create_capability(self):
+        self.assertRaises(
+            AuthProviderCapabilityError, self.manager.add, "bob", "B0b", source="fake"
+        )
+        # Rolled back
+        self.assertFalse(User.select().where(User.name == "bob").exists())
+
+    def test_add_with_create_capability(self):
+        self.assertEqual(self.erin.source, "fake_rw")
+        self.assertIn("erin", self.writable.users)
+        self.assertFalse(
+            LocalCredentials.select().where(LocalCredentials.user == self.erin).exists()
+        )
+        self.assertEqual(self.manager.try_auth("erin", "Er1n"), self.erin)
+
+    def test_preregistration(self):
+        # Registered ahead of its first login, which goes to its owner only
+        self.assertEqual(self.dave.source, "fake")
+        self.assertIsNone(self.dave.mail)
+        user = self.manager.try_auth("dave", "ext")
+        self.assertEqual(user, self.dave)
+        self.assertEqual(user.mail, "dave@example.com")
+
+    def test_change_password(self):
+        self.assertRaises(
+            ValueError, self.manager.change_password, self.erin.id, "wrong", "new"
+        )
+        self.assertIsNotNone(self.manager.try_auth("erin", "Er1n"))
+        self.manager.change_password(self.erin.id, "Er1n", "new")
+        self.assertIsNone(self.manager.try_auth("erin", "Er1n"))
+        self.assertIsNotNone(self.manager.try_auth("erin", "new"))
+
+    def test_change_password2(self):
+        self.manager.change_password2(self.erin, "new")
+        self.assertEqual(self.writable.users["erin"][0], "new")
+        for user in (self.dave, self.orphan):
+            self.assertRaises(
+                AuthProviderCapabilityError,
+                self.manager.change_password2,
+                user,
+                "new",
+            )
+
+    def test_set_password_without_credentials(self):
+        # Never silently does nothing
+        LocalCredentials.delete().where(LocalCredentials.user == self.alice).execute()
+        self.manager.change_password2(self.alice, "new")
+        self.assertIsNotNone(self.manager.try_auth("alice", "new"))
+
+    def test_provider_failure(self):
+        with patch.object(
+            WritableFakeAuthProvider,
+            "set_password",
+            side_effect=AuthProviderError("Directory unreachable"),
+        ):
+            with self.assertRaises(AuthProviderError) as cm:
+                self.manager.change_password2(self.erin, "new")
+        self.assertEqual(str(cm.exception), "Directory unreachable")
+
+    def test_rename_local(self):
+        self.assertIsNotNone(self.manager.try_auth("alice", "Alic3"))
+        self.manager.rename(self.alice, "alicia")
+        self.assertEqual(self.reload(self.alice).name, "alicia")
+        self.assertIsNone(self.manager.try_auth("alice", "Alic3"))
+        self.assertEqual(self.manager.try_auth("alicia", "Alic3"), self.alice)
+
+    def test_rename_forgets_failures_of_new_name(self):
+        self.assertIsNone(self.manager.try_auth("alicia", "Alic3"))
+        self.manager.rename(self.alice, "alicia")
+        self.assertIsNotNone(self.manager.try_auth("alicia", "Alic3"))
+
+    def test_rename_followed_by_provider(self):
+        self.manager.rename(self.erin, "erina")
+        self.assertNotIn("erin", self.writable.users)
+        self.assertEqual(self.manager.try_auth("erina", "Er1n"), self.erin)
+
+    def test_rename_same_name(self):
+        self.manager.rename(self.dave, "dave")  # Nothing to do, even if refused
+        self.assertEqual(self.reload(self.dave).name, "dave")
+
+    def test_rename_invalid(self):
+        self.assertRaises(ValueError, self.manager.rename, self.alice, "")
+        self.assertRaises(ValueError, self.manager.rename, self.alice, None)
+        self.assertRaises(ValueError, self.manager.rename, self.alice, "erin")
+        self.assertEqual(self.reload(self.alice).name, "alice")
+
+    def test_rename_refused(self):
+        for user in (self.dave, self.orphan):
+            name = user.name
+            self.assertRaises(
+                AuthProviderCapabilityError, self.manager.rename, user, "zed"
+            )
+            self.assertEqual(user.name, name)
+            self.assertEqual(self.reload(user).name, name)
+
+    def test_rename_failure_rolls_back(self):
+        with patch.object(User, "save", side_effect=RuntimeError("boom")):
+            self.assertRaises(RuntimeError, self.manager.rename, self.erin, "erina")
+        self.assertEqual(self.erin.name, "erin")
+        self.assertEqual(self.reload(self.erin).name, "erin")
+
+    def test_set_mail(self):
+        self.manager.set_mail(self.alice, "alice@example.com")
+        self.assertEqual(self.reload(self.alice).mail, "alice@example.com")
+        self.manager.set_mail(self.orphan, "olga@example.com")
+        self.assertEqual(self.reload(self.orphan).mail, "olga@example.com")
+
+        self.assertRaises(
+            AuthProviderCapabilityError,
+            self.manager.set_mail,
+            self.dave,
+            "dave@example.net",
+        )
+        self.assertIsNone(self.reload(self.dave).mail)
+
+    def test_set_mail_through_provider(self):
+        self.manager.set_mail(self.erin, "erin@example.com")
+        self.assertEqual(self.reload(self.erin).mail, "erin@example.com")
+        self.assertEqual(self.writable.users["erin"][1], "erin@example.com")
+
+        self.manager.set_mail(self.erin, None)
+        self.assertIsNone(self.reload(self.erin).mail)
+        self.assertIsNone(self.writable.users["erin"][1])
+
+    def test_set_mail_provider_failure(self):
+        with patch.object(
+            WritableFakeAuthProvider,
+            "set_mail",
+            side_effect=AuthProviderError("Directory unreachable"),
+        ):
+            self.assertRaises(
+                AuthProviderError, self.manager.set_mail, self.erin, "e@example.com"
+            )
+        self.assertIsNone(self.reload(self.erin).mail)
 
 
 if __name__ == "__main__":

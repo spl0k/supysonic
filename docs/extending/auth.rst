@@ -62,6 +62,80 @@ so. The rest of the application may therefore assume that a loaded provider is
 usable. Last, the tables of its :attr:`~supysonic.auth.AuthProvider.models` are
 created if they're missing.
 
+Checking credentials
+--------------------
+
+:meth:`~supysonic.auth.AuthProvider.authenticate` is the one method every
+provider implements. The name and password it's given are whatever the user
+typed, in a login form or in the settings of a Subsonic client. They're
+untrusted input: a provider building a query out of them, such as an LDAP
+filter, has to escape them. The password may be empty, which some services take
+as an anonymous login rather than a failure: refuse it rather than let it
+through.
+
+Subsonic clients send the password along with every single request. The outcome
+of a check is remembered for a while, as set by the ``cache_ttl`` and
+``negative_cache_ttl`` options of the :ref:`conf-auth`, so a provider isn't
+asked each time; it still shouldn't assume it's asked only once per session, nor
+that it's asked at every request. It should answer quickly, and not hold any
+state between calls that a concurrent call could trip on.
+
+Changing accounts
+-----------------
+
+A provider may also allow some changes to the accounts it owns: setting their
+password, email address or name, and creating new ones. Each kind of change is
+a method of ``AuthProvider`` whose base implementation refuses it,
+raising ``AuthProviderCapabilityError``: a provider supports a change by
+overriding the matching method, and only then.
+
+* :meth:`~supysonic.auth.AuthProvider.set_password`, for password changes made
+  from the profile page, the ``changePassword`` and ``updateUser`` API calls or
+  the ``user changepass`` command.
+* :meth:`~supysonic.auth.AuthProvider.create_user`, for accounts created with a
+  password. The :ref:`conf-auth` ``api_create_source`` option names the
+  provider owning the accounts created through the API, which has to support
+  it. An account can also be created without a password, ahead of its first
+  login, for a user that already exists on the provider's side: the provider
+  isn't involved then.
+* :meth:`~supysonic.auth.AuthProvider.set_mail`, for email address changes, but
+  only if the provider manages addresses (see below).
+* :meth:`~supysonic.auth.AuthProvider.rename_user`, for renames (see below).
+
+A provider failing to carry out a change it supports, such as a directory that
+can't be reached, raises ``AuthProviderError``. Either way, the change is
+refused, and so is any change to an account whose provider isn't loaded. The
+web interface and the command-line interface show why; the API answers with
+error 50 for an unsupported change, error 0 for a failure.
+
+Managed fields
+^^^^^^^^^^^^^^
+
+A provider may also be the reference for some fields of the account, listing
+them in :attr:`~supysonic.auth.AuthProvider.managed_fields`; only ``mail`` is
+meaningful for now. Changing a managed field goes through the provider, and is
+refused if it doesn't support it. A field the provider returns in the
+:class:`~supysonic.auth.Identity` without listing it there is merely changed
+locally, and overwritten at the next login.
+
+Renames
+^^^^^^^
+
+For renames, overriding :meth:`~supysonic.auth.AuthProvider.rename_user` is what
+matters, whatever the override does: it's how a provider says its accounts can
+be renamed. Which override fits depends on how the provider recognizes its
+users:
+
+* By their name, such as a file of names and passwords, or a directory searched
+  by user name: don't override it. Once renamed, the account would no longer
+  match anyone on the provider's side, so renames are refused.
+* By an identifier that stays the same when the user is renamed, such as the
+  unique id a directory or an identity provider assigns to each user: override
+  it doing nothing. The name doesn't matter to the provider, so renames are
+  safe.
+* By their name, in a directory Supysonic can write to: override it renaming
+  the user there too.
+
 The ``AuthProvider`` interface
 ------------------------------
 
@@ -69,23 +143,7 @@ The ``AuthProvider`` interface
    :members:
    :special-members: __init__
 
-   The configuration handed to :meth:`__init__` is the whole of it, out of
-   which the provider reads its own section — see :doc:`configuration`.
-
 .. autoclass:: supysonic.auth.Identity
-
-The name and password are whatever the user typed, in a login form or in the
-settings of a Subsonic client. They're untrusted input: a provider building a
-query out of them, such as an LDAP filter, has to escape them. The password may
-be empty, which some services take as an anonymous login rather than a failure:
-refuse it rather than let it through.
-
-Subsonic clients send the password along with every single request. The
-outcome of a check is remembered for a while, as set by the ``cache_ttl`` and
-``negative_cache_ttl`` options of the :ref:`conf-auth`, so a provider isn't
-asked each time; it still shouldn't assume it's asked only once per session, nor
-that it's asked at every request. It should answer quickly, and not hold any
-state between calls that a concurrent call could trip on.
 
 Errors
 ------
@@ -93,10 +151,6 @@ Errors
 .. automodule:: supysonic.auth.exceptions
    :members:
    :member-order: bysource
-
-Only ``AuthProviderImportError`` is raised, by Supysonic as it loads the
-providers. A provider itself never raises: see
-:meth:`~supysonic.auth.AuthProvider.authenticate`.
 
 A simple example
 ----------------

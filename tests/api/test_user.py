@@ -7,10 +7,14 @@
 # Distributed under terms of the GNU AGPLv3 license.
 
 import unittest
+from unittest.mock import patch
 
+from supysonic.auth.exceptions import AuthProviderError
+from supysonic.config import AuthSection
 from supysonic.db.models import User
 from supysonic.scrobblers.listenbrainz.models import ListenBrainzLink
 
+from ..auth.fakes import WritableFakeAuthProvider
 from ..utils import hexlify
 from .apitestbase import ApiTestBase
 
@@ -407,6 +411,102 @@ class UserTestCase(ApiTestBase):
         self._make_request(
             "updateUser", {"username": "bob", "jukeboxRole": "sometimes"}, error=0
         )
+
+
+class ExternalUserTestCase(ApiTestBase):
+    """Changes to accounts owned by providers that don't allow them all."""
+
+    __sections__ = {
+        "plugins": {"auth": "local tests.auth.fakes tests.auth.writable"},
+        "fake_auth": {"users": "dave:ext erin:Er1n"},
+    }
+
+    def setUp(self):
+        super().setUp()
+        users = self._app_layer.users
+        users.add("dave", source="fake")
+        users.add("erin", source="fake_rw")
+
+    def test_create_user_source(self):
+        args = {"username": "frank", "password": "Fr4nk"}
+
+        # local by default
+        self._make_request("createUser", args, skip_post=True)
+        self.assertEqual(User.get(name="frank").source, "local")
+
+        self.config.override(AuthSection, api_create_source="fake")
+        rv = self._make_request("createUser", {**args, "username": "gina"}, error=50)
+        self.assertIn(b"can't create users", rv.data)
+        self.assertFalse(User.select().where(User.name == "gina").exists())
+
+        self.config.override(AuthSection, api_create_source="gone")
+        rv = self._make_request("createUser", {**args, "username": "gina"}, error=50)
+        self.assertIn(b"isn't loaded", rv.data)
+
+        self.config.override(AuthSection, api_create_source="")
+        rv = self._make_request("createUser", {**args, "username": "gina"}, error=50)
+        self.assertIn(b"disabled", rv.data)
+        self.assertFalse(User.select().where(User.name == "gina").exists())
+
+        self.config.override(AuthSection, api_create_source="fake_rw")
+        self._make_request("createUser", {**args, "username": "gina"}, skip_post=True)
+        self.assertEqual(User.get(name="gina").source, "fake_rw")
+        self._make_request("ping", {"u": "gina", "p": "Fr4nk"})
+
+    def test_change_password_refused(self):
+        rv = self._make_request(
+            "changePassword", {"username": "dave", "password": "new"}, error=50
+        )
+        self.assertIn(b"can't change passwords", rv.data)
+        # Still works with the provider's password
+        self._make_request("ping", {"u": "dave", "p": "ext"})
+
+    def test_change_password_supported(self):
+        self._make_request("changePassword", {"username": "erin", "password": "new"})
+        self._make_request("ping", {"u": "erin", "p": "new"})
+
+    def test_update_user_password_refused(self):
+        # Refused as a whole: the role isn't granted either
+        self._make_request(
+            "updateUser",
+            {"username": "dave", "password": "new", "adminRole": True},
+            error=50,
+        )
+        self.assertFalse(User.get(name="dave").admin)
+
+    def test_update_user_managed_mail(self):
+        # Managed by a provider that can't change it
+        self._make_request(
+            "updateUser",
+            {"username": "dave", "email": "dave@example.com", "jukeboxRole": True},
+            error=50,
+        )
+        dave = User.get(name="dave")
+        self.assertIsNone(dave.mail)
+        self.assertFalse(dave.jukebox)
+
+        # Managed by one that can
+        self._make_request(
+            "updateUser", {"username": "erin", "email": "erin@example.com"}
+        )
+        self.assertEqual(User.get(name="erin").mail, "erin@example.com")
+
+    def test_provider_failure(self):
+        with (
+            patch.object(
+                WritableFakeAuthProvider,
+                "set_password",
+                side_effect=AuthProviderError("Directory unreachable"),
+            ),
+            self.assertLogs("supysonic.api", "WARNING"),
+        ):
+            rv = self._make_request(
+                "changePassword",
+                {"username": "erin", "password": "new"},
+                error=0,
+                skip_post=True,
+            )
+        self.assertIn(b"Directory unreachable", rv.data)
 
 
 if __name__ == "__main__":

@@ -176,6 +176,7 @@ class PluginsSection(Section, section="plugins"):
 
 class AuthSection(Section, section="auth"):
     auto_provision = Option(True, parse_bool)
+    api_create_source = Option("local")
     cache_ttl = Option(300, partial(parse_int, min=0))
     negative_cache_ttl = Option(30, partial(parse_int, min=0))
 

@@ -12,8 +12,10 @@ from peewee import DoesNotExist, IntegrityError
 from werkzeug.exceptions import BadRequestKeyError
 
 from ..app.flask import app_layer
-from ..db import ClientPrefs
+from ..auth.exceptions import AuthProviderCapabilityError, AuthProviderError
+from ..db.models import ClientPrefs
 from ._exceptions import (
+    Forbidden,
     GenericError,
     MissingParameter,
     NotFound,
@@ -109,6 +111,19 @@ def value_error(e):
     # details are for us, not for the client.
     logger.exception("Unhandled ValueError", exc_info=e)
     return GenericError("Invalid request")
+
+
+@api_errorhandler(AuthProviderCapabilityError)
+def auth_capability_error(e):
+    # An account its provider doesn't let change that way
+    return Forbidden(str(e))
+
+
+@api_errorhandler(AuthProviderError)
+def auth_provider_error(e):
+    # A provider failing to carry out a change it supports
+    logger.warning("Auth provider error: %s", e)
+    return GenericError(str(e))
 
 
 @api_errorhandler(BadRequestKeyError)

@@ -213,7 +213,7 @@ class CLITestCase(unittest.TestCase):
             User.create(name="dave", source="ldap")
 
         rv = self.__invoke("user changepass dave -p newpass", True)
-        self.assertIn("managed by 'ldap'", rv.output)
+        self.assertIn("auth provider 'ldap', which isn't loaded", rv.output)
 
     def test_user_rename(self):
         self.__invoke("user add -p Alic3 alice")
@@ -240,6 +240,15 @@ class CLITestCase(unittest.TestCase):
         with self.__rebind():
             self.assertEqual(User.select().where(User.name == "bob").count(), 1)
             self.assertEqual(User.select().where(User.name == "charles").count(), 1)
+
+    def test_user_rename_external_account(self):
+        with self.__rebind():
+            User.create(name="dave", source="ldap")
+
+        rv = self.__invoke("user rename dave david", True)
+        self.assertIn("auth provider 'ldap', which isn't loaded", rv.output)
+        with self.__rebind():
+            self.assertEqual(User.get().name, "dave")
 
 
 if __name__ == "__main__":

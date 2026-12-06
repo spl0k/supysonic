@@ -10,8 +10,19 @@
 
 
 class AuthProviderError(Exception):
-    """Base class for auth provider related errors."""
+    """Base class for auth provider related errors.
+
+    Raised as is by a provider failing to carry out a change it supports. Its
+    message is shown to whoever asked for the change.
+    """
 
 
 class AuthProviderImportError(AuthProviderError):
     """A configured auth provider couldn't be imported and loaded."""
+
+
+class AuthProviderCapabilityError(AuthProviderError):
+    """An account can't be changed that way.
+
+    Its provider doesn't support the change, or isn't loaded.
+    """

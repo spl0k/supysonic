@@ -11,6 +11,7 @@ import click
 from click.exceptions import ClickException
 
 from .app.base import SupysonicBaseAppLayer
+from .auth.exceptions import AuthProviderError
 from .config import Config
 from .daemon.exceptions import DaemonUnavailableError
 from .db.models import Folder, User
@@ -280,7 +281,7 @@ def user_add(ctx, name, password, email):
 
     try:
         ctx.users.add(name, password, mail=email)
-    except ValueError as e:
+    except (ValueError, AuthProviderError) as e:
         raise ClickException(str(e)) from e
 
 
@@ -352,38 +353,32 @@ def user_changepass(ctx, name, password):
         click.echo(f"Successfully changed '{name}' password")
     except User.DoesNotExist as e:
         raise ClickException(f"User '{name}' does not exist.") from e
-    except ValueError as e:
+    except AuthProviderError as e:
         raise ClickException(str(e)) from e
 
 
 @user.command("rename")
 @click.argument("name")
 @click.argument("newname")
-def user_rename(name, newname):
+@pass_layer
+def user_rename(ctx, name, newname):
     """Renames a user.
 
     User NAME will then be known as NEWNAME.
     """
-
-    if not name or not newname:
-        raise ClickException("Missing user current name or new name")
-
-    if name == newname:
-        return
 
     try:
         user = User.get(name=name)
     except User.DoesNotExist as e:
         raise ClickException("No such user") from e
 
-    try:
-        User.get(name=newname)
-        raise ClickException("This name is already taken")
-    except User.DoesNotExist:
-        pass
+    if name == newname:
+        return
 
-    user.name = newname
-    user.save()
+    try:
+        ctx.users.rename(user, newname)
+    except (ValueError, AuthProviderError) as e:
+        raise ClickException(str(e)) from e
     click.echo(f"User '{name}' renamed to '{newname}'")
 
 

@@ -108,6 +108,12 @@ cache_ttl = 300
 ; refused without asking the auth provider again. 0 disables it. Default: 30
 negative_cache_ttl = 30
 
+; Auth provider owning the accounts created by Subsonic clients, through the
+; createUser API call. It has to be loaded and able to create users, or such
+; requests are refused. Leave it empty to disable creating users through the
+; API. Default: local
+api_create_source = local
+
 [daemon]
 ; Socket file the daemon will listen on for incoming management commands
 ; Default: /tmp/supysonic/supysonic.sock
