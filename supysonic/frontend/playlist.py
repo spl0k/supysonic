@@ -68,6 +68,7 @@ def playlist_export(uid, playlist):
 def playlist_update(uid, playlist):
     if playlist.user_id != request.user.id:
         flash("You're not allowed to edit this playlist", "danger")
+        return redirect(url_for("frontend.playlist_index"))
     elif not request.form.get("name"):
         flash("Missing playlist name", "danger")
     else:
