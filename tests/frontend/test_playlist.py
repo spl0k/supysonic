@@ -61,17 +61,57 @@ class PlaylistTestCase(FrontendTestBase):
         self.assertIn("Artist!", rv.data)
         self.assertIn("Album!", rv.data)
 
+    def test_details_access(self):
+        # bob may not see alice's private playlist, through the page or the export
+        self._login("bob", "B0b")
+        for path in ("", "/export"):
+            rv = self.client.get(
+                "/playlist/" + str(self.playlistid) + path, follow_redirects=True
+            )
+            self.assertIn("Unknown", rv.data)
+            self.assertNotIn("23bytes", rv.data)
+        self._logout()
+
+        # once it is public, bob may see it
+        playlist = Playlist[self.playlistid]
+        playlist.public = True
+        playlist.save()
+        self._login("bob", "B0b")
+        rv = self.client.get("/playlist/" + str(self.playlistid))
+        self.assertIn("23bytes", rv.data)
+        rv = self.client.get("/playlist/" + str(self.playlistid) + "/export")
+        self.assertEqual(rv.status_code, 200)
+        self._logout()
+
+        # an admin may see another user's private playlist
+        private = Playlist.create(name="Bob's private", user=User.get(name="bob"))
+        self._login("alice", "Alic3")
+        rv = self.client.get("/playlist/" + str(private.id))
+        self.assertIn("Bob&#39;s private", rv.data)
+
     def test_update(self):
         self._login("bob", "B0b")
         rv = self.client.post("/playlist/string", follow_redirects=True)
         self.assertIn("Invalid", rv.data)
         rv = self.client.post("/playlist/" + str(uuid.uuid4()), follow_redirects=True)
         self.assertIn("Unknown", rv.data)
+        # alice's playlist is private, so bob does not even get to see it
         rv = self.client.post(
             "/playlist/" + str(self.playlistid), follow_redirects=True
         )
         self.assertNotIn("updated", rv.data)
+        self.assertIn("Unknown", rv.data)
+        # a public playlist is visible to bob but still not editable
+        Playlist.update(public=True).where(Playlist.id == self.playlistid).execute()
+        rv = self.client.post(
+            "/playlist/" + str(self.playlistid),
+            data={"name": "abc"},
+            follow_redirects=True,
+        )
+        self.assertNotIn("updated", rv.data)
         self.assertIn("not allowed", rv.data)
+        self.assertEqual(Playlist[self.playlistid].name, "Playlist!")
+        Playlist.update(public=False).where(Playlist.id == self.playlistid).execute()
         self._logout()
 
         self._login("alice", "Alic3")
@@ -122,6 +162,12 @@ class PlaylistTestCase(FrontendTestBase):
             "/playlist/del/" + str(uuid.uuid4()), follow_redirects=True
         )
         self.assertIn("Unknown", rv.data)
+        rv = self.client.post(
+            "/playlist/del/" + str(self.playlistid), follow_redirects=True
+        )
+        self.assertIn("Unknown", rv.data)
+        self.assertEqual(Playlist.select().count(), 1)
+        Playlist.update(public=True).where(Playlist.id == self.playlistid).execute()
         rv = self.client.post(
             "/playlist/del/" + str(self.playlistid), follow_redirects=True
         )
