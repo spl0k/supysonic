@@ -39,6 +39,15 @@ def resolve_and_inject_playlist(func):
             flash("Unknown playlist", "warning")
             return redirect(url_for("frontend.playlist_index"))
 
+        # Same rule as the getPlaylist API call: owner, public playlist or admin
+        if (
+            playlist.user_id != request.user.id
+            and not playlist.public
+            and not request.user.admin
+        ):
+            flash("Unknown playlist", "warning")
+            return redirect(url_for("frontend.playlist_index"))
+
         return func(uid, playlist)
 
     return decorated
