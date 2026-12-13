@@ -34,17 +34,16 @@ def resolve_and_inject_playlist(func):
             return redirect(url_for("frontend.playlist_index"))
 
         try:
-            playlist = Playlist[uid]
-        except Playlist.DoesNotExist:
-            flash("Unknown playlist", "warning")
-            return redirect(url_for("frontend.playlist_index"))
+            # Same rule as the getPlaylist API call: owner, public playlist or admin,
+            # expressed at database level
+            extra_cond = ()
+            if not request.user.admin:
+                extra_cond = (
+                    (Playlist.public == True) | (Playlist.user == request.user.id),
+                )
 
-        # Same rule as the getPlaylist API call: owner, public playlist or admin
-        if (
-            playlist.user_id != request.user.id
-            and not playlist.public
-            and not request.user.admin
-        ):
+            playlist = Playlist.get(Playlist.id == uid, *extra_cond)
+        except Playlist.DoesNotExist:
             flash("Unknown playlist", "warning")
             return redirect(url_for("frontend.playlist_index"))
 
@@ -77,7 +76,6 @@ def playlist_export(uid, playlist):
 def playlist_update(uid, playlist):
     if playlist.user_id != request.user.id:
         flash("You're not allowed to edit this playlist", "danger")
-        return redirect(url_for("frontend.playlist_index"))
     elif not request.form.get("name"):
         flash("Missing playlist name", "danger")
     else:
