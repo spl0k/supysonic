@@ -127,6 +127,39 @@ class ResponseHelperJsonpTestCase(TestBase, UnwrapperMixin.create_from(JSONPForm
         json = flask.json.loads(result[9:-1])
         self.assertIn("subsonic-response", json)
 
+    def test_valid_callbacks(self):
+        for callback in ("cb", "_cb", "$cb", "jQuery3610_1700000000", "ns.sub.cb"):
+            with self.subTest(callback=callback):
+                self._JSONPFormatter__callback = callback
+                result = self.empty
+                self.assertTrue(result.startswith(callback + "({"))
+                self.assertTrue(result.endswith("})"))
+
+    def test_invalid_callbacks(self):
+        for callback in (
+            "alert(1)//",
+            "a;alert(1)",
+            "a b",
+            "a.",
+            ".a",
+            "a..b",
+            "1a",
+            "a[0]",
+            "a\nb",
+            "cb\n",
+            "a-b",
+            "cb//",
+            "</script>",
+            "é",
+        ):
+            with self.subTest(callback=callback):
+                self._JSONPFormatter__callback = callback
+                result = self.empty
+                self.assertNotIn(callback, result)
+                json = flask.json.loads(result)
+                self.assertEqual(json["subsonic-response"]["status"], "failed")
+                self.assertEqual(json["subsonic-response"]["error"]["code"], 10)
+
 
 class ResponseHelperXMLTestCase(TestBase, UnwrapperMixin.create_from(XMLFormatter)):
     def make_response(self, elem, data):

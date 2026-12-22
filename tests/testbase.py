@@ -158,6 +158,11 @@ class MockResponse:
         self.__status_code = response.status_code
         self.__data = response.get_data(as_text=True)
         self.__mimetype = response.mimetype
+        self.__headers = response.headers
+
+    @property
+    def headers(self):
+        return self.__headers
 
     @property
     def status_code(self):

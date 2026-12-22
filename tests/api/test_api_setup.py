@@ -52,15 +52,20 @@ class ApiSetupTestCase(TestBase):
     def __form_auth_enc_post(self, username, password):
         return self.__form_auth_post(username, "enc:" + hexlify(password))
 
+    def __failed_login(self):
+        return self.assertLogs("supysonic.api._blueprint", level="ERROR")
+
     def __test_auth(self, method):
         # non-existent user
-        rv = method("null", "null")
+        with self.__failed_login():
+            rv = method("null", "null")
         self.assertEqual(rv.status_code, 200)
         self.assertIn('status="failed"', rv.data)
         self.assertIn('code="40"', rv.data)
 
         # user request with bad password
-        rv = method("alice", "wrong password")
+        with self.__failed_login():
+            rv = method("alice", "wrong password")
         self.assertEqual(rv.status_code, 200)
         self.assertIn('status="failed"', rv.data)
         self.assertIn('code="40"', rv.data)
@@ -80,7 +85,8 @@ class ApiSetupTestCase(TestBase):
         self.__test_auth(self.__basic_auth_get)
 
         # Shouldn't accept 'enc:' passwords
-        rv = self.__basic_auth_get("alice", "enc:" + hexlify("Alic3"))
+        with self.__failed_login():
+            rv = self.__basic_auth_get("alice", "enc:" + hexlify("Alic3"))
         self.assertEqual(rv.status_code, 200)
         self.assertIn('status="failed"', rv.data)
         self.assertIn('code="40"', rv.data)
@@ -112,7 +118,8 @@ class ApiSetupTestCase(TestBase):
         self.config.override(ApiSection, use_http_error_status=True)
 
         # Wrong password: Unauthorized, api code 40
-        rv = self.__query_params_auth_get("alice", "wrong password")
+        with self.__failed_login():
+            rv = self.__query_params_auth_get("alice", "wrong password")
         self.assertEqual(rv.status_code, 401)
         self.assertIn('status="failed"', rv.data)
         self.assertIn('code="40"', rv.data)
@@ -187,6 +194,52 @@ class ApiSetupTestCase(TestBase):
         self.assertIn("subsonic-response", json)
         self.assertEqual(json["subsonic-response"]["status"], "ok")
         self.assertIn("license", json["subsonic-response"])
+
+    def __assert_invalid_callback_rejected(self, rv):
+        self.assertEqual(rv.status_code, 200)
+        self.assertEqual(rv.mimetype, "application/json")
+        self.assertNotIn("alert(", rv.data)
+        json = flask.json.loads(rv.data)
+        self.assertEqual(json["subsonic-response"]["status"], "failed")
+        self.assertEqual(json["subsonic-response"]["error"]["code"], 10)
+
+    def test_jsonp_invalid_callback_unauthenticated(self):
+        # GHSA-559f-83cg-34cx: the formatter is set up before authentication, so the
+        # callback was reflected even for bad credentials.
+        with self.__failed_login():
+            rv = self.client.get(
+                "/rest/ping.view",
+                query_string={
+                    "f": "jsonp",
+                    "callback": "alert(document.domain)//",
+                    "u": "x",
+                    "p": "y",
+                    "c": "test",
+                },
+            )
+        self.__assert_invalid_callback_rejected(rv)
+
+    def test_jsonp_invalid_callback_authenticated(self):
+        rv = self.client.get(
+            "/rest/ping.view",
+            query_string={
+                "f": "jsonp",
+                "callback": "alert(document.domain)//",
+                "u": "alice",
+                "p": "Alic3",
+                "c": "tests",
+            },
+        )
+        self.__assert_invalid_callback_rejected(rv)
+
+    def test_jsonp_nosniff(self):
+        args = {"f": "jsonp", "u": "alice", "p": "Alic3", "c": "tests"}
+        for callback in ("dummy_cb", "alert(1)//"):
+            with self.subTest(callback=callback):
+                rv = self.client.get(
+                    "/rest/ping.view", query_string={**args, "callback": callback}
+                )
+                self.assertEqual(rv.headers.get("X-Content-Type-Options"), "nosniff")
 
     def test_not_implemented(self):
         # Access to not implemented/unknown endpoint

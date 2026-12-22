@@ -1,15 +1,22 @@
 # This file is part of Supysonic.
 # Supysonic is a Python implementation of the Subsonic server API.
 #
-# Copyright (C) 2018 Alban 'spl0k' Féron
+# Copyright (C) 2018-2026 Alban 'spl0k' Féron
 #
 # Distributed under terms of the GNU AGPLv3 license.
 
+import re
 from xml.etree import ElementTree
 
 from flask import json, jsonify, make_response
 
 from . import API_VERSION
+
+_IDENTIFIER_FIRST_CHAR = r"[A-Za-z_$]"
+_IDENTIFIER_REMAINING = r"[A-Za-z0-9_$]*"
+_CALLBACK_RE = re.compile(
+    rf"{_IDENTIFIER_FIRST_CHAR}{_IDENTIFIER_REMAINING}(?:\.{_IDENTIFIER_FIRST_CHAR}{_IDENTIFIER_REMAINING})*"
+)
 
 
 class BaseFormatter:
@@ -80,15 +87,20 @@ class JSONPFormatter(JSONBaseFormatter):
 
     def make_response(self, elem, data):
         if not self.__callback:
-            return jsonify(
-                self._subsonicify("error", {"code": 10, "message": "Missing callback"})
-            )
+            rv = self.__callback_error("Missing callback")
+        elif not _CALLBACK_RE.fullmatch(self.__callback):
+            rv = self.__callback_error("Invalid callback")
+        else:
+            rv = self._subsonicify(elem, data)
+            rv = f"{self.__callback}({json.dumps(rv)})"
+            rv = make_response(rv)
+            rv.mimetype = "application/javascript"
 
-        rv = self._subsonicify(elem, data)
-        rv = f"{self.__callback}({json.dumps(rv)})"
-        rv = make_response(rv)
-        rv.mimetype = "application/javascript"
+        rv.headers["X-Content-Type-Options"] = "nosniff"
         return rv
+
+    def __callback_error(self, message):
+        return jsonify(self._subsonicify("error", {"code": 10, "message": message}))
 
 
 class XMLFormatter(BaseFormatter):
