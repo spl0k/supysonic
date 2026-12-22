@@ -197,7 +197,7 @@ def add_user_form():
 def add_user_post():
     error = False
     args = request.form.copy()
-    (name, passwd, passwd_confirm) = map(
+    name, passwd, passwd_confirm = map(
         args.pop, ("user", "passwd", "passwd_confirm"), (None,) * 3
     )
     if not name:
