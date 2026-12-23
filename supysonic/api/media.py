@@ -89,10 +89,11 @@ def stream_media():
         using_default_format = True
         dst_suffix = src_suffix
 
-    if prefs.bitrate and prefs.bitrate < dst_bitrate:
+    # "raw" disables transcoding, whatever the bitrate limits are
+    if prefs.bitrate and prefs.bitrate < dst_bitrate and request_format != "raw":
         dst_bitrate = prefs.bitrate
 
-    if maxBitRate:
+    if maxBitRate and request_format != "raw":
         if dst_bitrate > maxBitRate:
             dst_bitrate = maxBitRate
             if using_default_format:
