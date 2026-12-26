@@ -166,7 +166,8 @@ def list_artists():
     query = Artist.select()
     if mfid is not None:
         folder = get_root_folder(mfid)
-        query = Artist.select().join(Track).where(Track.root_folder == folder)
+        # The join yields one row per track
+        query = query.join(Track).where(Track.root_folder == folder).distinct()
 
     artists = list(query)
     ctx = serialization_context()
