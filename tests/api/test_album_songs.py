@@ -328,7 +328,14 @@ class AlbumSongsTestCase(ApiTestBase):
         _, child = self._make_request(
             "getStarred2", {"musicFolderId": 1}, tag="starred2"
         )
+        self.assertEqual(len(self._xpath(child, "./artist")), 1)
+        self.assertEqual(len(self._xpath(child, "./album")), 1)
         self.assertEqual(len(self._xpath(child, "./song")), 1)
+
+        _, child = self._make_request(
+            "getStarred2", {"musicFolderId": 2}, tag="starred2"
+        )
+        self.assertEqual(len(child), 0)
 
     def test_get_songs_by_genre(self):
         self._make_request("getSongsByGenre", error=10)

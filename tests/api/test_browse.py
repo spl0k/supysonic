@@ -165,6 +165,11 @@ class BrowseTestCase(ApiTestBase):
         )
         self.assertEqual(len(child), 3)
         self.assertSequenceEqual([idx.get("name") for idx in child], ["C", "M", "P"])
+        # And each artist is listed once, however many tracks they have
+        self.assertSequenceEqual(
+            [artist.get("name") for idx in child for artist in idx],
+            ["Clare Torry", "Miles Davis", "Pink Floyd"],
+        )
 
     def test_get_artist(self):
         self._make_request("getArtist", error=10)

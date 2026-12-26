@@ -328,8 +328,9 @@ def get_starred_id3():
     )
 
     if root is not None:
-        arq = arq.join(Track).where(Track.root_folder == root)
-        alq = alq.join(Track).where(Track.root_folder == root)
+        # These joins yield one row per track
+        arq = arq.join(Track).where(Track.root_folder == root).distinct()
+        alq = alq.join(Track).where(Track.root_folder == root).distinct()
         trq = trq.where(Track.root_folder == root)
 
     artists = [sa.starred for sa in arq]
