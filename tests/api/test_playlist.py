@@ -366,6 +366,28 @@ class PlaylistTestCase(ApiTestBase):
         self.assertEqual(child.get("comment"), "my comment")
         self.assertEqual(child.get("public"), "true")
 
+    def test_update_empty_playlist(self):
+        self._make_request("createPlaylist", {"name": "Empty"}, skip_post=True)
+        pid = str(Playlist.get(name="Empty").id)
+
+        self._make_request(
+            "updatePlaylist",
+            {"playlistId": pid, "name": "Still empty", "comment": "my comment"},
+            skip_post=True,
+        )
+        rv, child = self._make_request("getPlaylist", {"id": pid}, tag="playlist")
+        self.assertEqual(child.get("name"), "Still empty")
+        self.assertEqual(child.get("comment"), "my comment")
+
+        # There is nothing to remove, as for any other out of range index
+        self._make_request(
+            "updatePlaylist",
+            {"playlistId": pid, "songIndexToRemove": 0},
+            skip_post=True,
+        )
+        rv, child = self._make_request("getPlaylist", {"id": pid}, tag="playlist")
+        self.assertEqual(self._xpath(child, "count(./entry)"), 0)
+
 
 if __name__ == "__main__":
     unittest.main()
