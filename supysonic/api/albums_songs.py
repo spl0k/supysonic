@@ -271,7 +271,8 @@ def get_starred():
     folders = (
         StarredFolder.select(StarredFolder.starred, Folder)
         .join(Folder)
-        .join(Track, on=Track.folder)
+        # Artist folders have no tracks of their own, an inner join would drop them
+        .join(Track, JOIN.LEFT_OUTER, on=Track.folder)
         .where(StarredFolder.user == request.user)
         .group_by(StarredFolder.starred, Folder)
     )

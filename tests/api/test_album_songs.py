@@ -5,6 +5,7 @@
 #
 # Distributed under terms of the GNU AGPLv3 license.
 
+import os.path
 import unittest
 from datetime import datetime
 
@@ -315,6 +316,25 @@ class AlbumSongsTestCase(ApiTestBase):
 
         _, child = self._make_request("getStarred", {"musicFolderId": 1}, tag="starred")
         self.assertEqual(len(self._xpath(child, "./song")), 1)
+
+    def test_get_starred_artist_folder(self):
+        root = Folder.get(path="tests/assets")
+        folder = Folder.create(
+            name="Artist folder",
+            root=False,
+            path=os.path.join(root.path, "artist"),
+            parent=root,
+        )
+        StarredFolder.create(user=User.get(name="alice"), starred=folder)
+
+        # A folder without any track of its own is an artist
+        for args in ({}, {"musicFolderId": root.id}):
+            with self.subTest(args=args):
+                _, child = self._make_request("getStarred", args, tag="starred")
+                artists = self._xpath(child, "./artist")
+                self.assertEqual([a.get("name") for a in artists], ["Artist folder"])
+                self.assertEqual(artists[0].get("id"), str(folder.id))
+                self.assertEqual(len(self._xpath(child, "./album")), 0)
 
     def test_get_starred2(self):
         self._create_starred_info()
