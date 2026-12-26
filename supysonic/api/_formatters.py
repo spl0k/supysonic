@@ -18,6 +18,9 @@ _CALLBACK_RE = re.compile(
     rf"{_IDENTIFIER_FIRST_CHAR}{_IDENTIFIER_REMAINING}(?:\.{_IDENTIFIER_FIRST_CHAR}{_IDENTIFIER_REMAINING})*"
 )
 
+# Characters that can't be in an XML 1.0 document, not even escaped
+_XML_INVALID_RE = re.compile(r"[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
+
 
 class BaseFormatter:
     def make_response(self, elem, data):
@@ -138,7 +141,7 @@ class XMLFormatter(BaseFormatter):
         if value is None:
             return None
         if isinstance(value, str):
-            return value
+            return _XML_INVALID_RE.sub("", value)
         if isinstance(value, bool):
             return str(value).lower()
         return str(value)
