@@ -247,6 +247,18 @@ class ResponseHelperXMLTestCase(TestBase, UnwrapperMixin.create_from(XMLFormatte
         resp = self.process_and_extract({"value": None})
         self.assertIsNone(resp.text)
 
+    def test_invalid_characters(self):
+        # XML has no way to represent these, a parser rejects the whole document.
+        value = "a\x00b\x0bc\x1fd\ud800e\ufffff"
+        resp = self.process_and_extract({"title": value, "value": value})
+        self.assertEqual(resp.get("title"), "abcdef")
+        self.assertEqual(resp.text, "abcdef")
+
+        value = "tab\t, new line\n, é, 漢, \U0001f3b5"
+        resp = self.process_and_extract({"title": value, "value": value})
+        self.assertEqual(resp.get("title"), value)
+        self.assertEqual(resp.text, value)
+
 
 if __name__ == "__main__":
     unittest.main()
