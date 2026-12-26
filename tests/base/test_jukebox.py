@@ -234,6 +234,23 @@ class JukeboxPlaybackTestCase(TestBase):
 
         self.assertTrue(self._wait_until(lambda: self.jukebox.playing))
 
+    def test_start_after_the_end_of_the_playlist(self, Popen):
+        finished = MagicMock()
+        finished.poll.return_value = 0
+        Popen.return_value = finished
+
+        self.jukebox.add(*[t.id for t in self.tracks])
+        self.jukebox.start()
+        self.assertTrue(self._wait_until(lambda: not self.jukebox.playing, attempts=40))
+
+        # Everything has been played, starting again goes back to the first track
+        Popen.reset_mock()
+        Popen.return_value = self._make_proc()
+        self.jukebox.start()
+        self.assertTrue(self._wait_until(lambda: Popen.called))
+        self.assertEqual(Popen.call_args.args[0], ["cmd", self.track.path, "0"])
+        self.assertEqual(self.jukebox.index, 0)
+
     def test_stop_while_playing(self, Popen):
         Popen.return_value = self._make_proc()
 

@@ -52,6 +52,11 @@ class Jukebox:
         if self.playing or not self.__playlist:
             return
 
+        with self.__lock:
+            # The index is past the end once the whole playlist has been played
+            if self.__index >= len(self.__playlist):
+                self.__index = 0
+
         self.__skip.clear()
         self.__stop.clear()
         self.__offset = 0
