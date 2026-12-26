@@ -530,6 +530,9 @@ class Playlist(Model):
             .where(PlaylistTrack.playlist == self)
             .scalar(as_tuple=True)
         )
+        if count == 0:
+            return
+
         should_reindex = count != max_index + 1
 
         if should_reindex:
