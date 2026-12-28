@@ -89,11 +89,10 @@ def stream_media():
         using_default_format = True
         dst_suffix = src_suffix
 
-    # "raw" disables transcoding, whatever the bitrate limits are
-    if prefs.bitrate and prefs.bitrate < dst_bitrate and request_format != "raw":
+    if prefs.bitrate and prefs.bitrate < dst_bitrate:
         dst_bitrate = prefs.bitrate
 
-    if maxBitRate and request_format != "raw":
+    if maxBitRate:
         if dst_bitrate > maxBitRate:
             dst_bitrate = maxBitRate
             if using_default_format:
@@ -106,7 +105,10 @@ def stream_media():
             or "application/octet-stream"
         )
 
-    if dst_suffix != src_suffix or dst_bitrate != res.bitrate:
+    # "raw" disables transcoding, whatever the bitrate limits are
+    if request_format != "raw" and (
+        dst_suffix != src_suffix or dst_bitrate != res.bitrate
+    ):
         # Requires transcoding
         cache = app_layer.transcode_cache
         cache_key = f"{res.id}-{dst_bitrate}.{dst_suffix}"
