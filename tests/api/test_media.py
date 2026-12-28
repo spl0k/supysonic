@@ -235,6 +235,36 @@ class MediaTestCase(ApiTestBase):
             self.assertIn(os.fsencode(track.path), rv.data)
             self.assertTrue(rv.data.rstrip().endswith(b"128"))
 
+    def test_stream_raw(self):
+        # "raw" disables transcoding: neither the client preferences nor
+        # maxBitRate may lower the bitrate
+        alice = User.get(name="alice")
+        ClientPrefs.create(user=alice, client_name="tests", format="mp3", bitrate=128)
+        track = Track[self.formats[0]]  # silence.mp3
+        self.assertGreater(track.bitrate, 128)
+
+        for params in ({}, {"maxBitRate": 96}):
+            with (
+                self.subTest(**params),
+                closing(
+                    self.client.get(
+                        "/rest/stream.view",
+                        query_string={
+                            "u": "alice",
+                            "p": "Alic3",
+                            "c": "tests",
+                            "id": str(track.id),
+                            "format": "raw",
+                            **params,
+                        },
+                    )
+                ) as rv,
+            ):
+                self.assertEqual(rv.status_code, 200)
+                self.assertEqual(rv.mimetype, "audio/mpeg")
+                with open(track.path, "rb") as f:
+                    self.assertEqual(rv.data, f.read())
+
     def test_stream_hostile_client_prefs(self):
         # A row stored before the format was validated on write can still hold a
         # traversing value. It fails closed at the cache layer: an error rather
